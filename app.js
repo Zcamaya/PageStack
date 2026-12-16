@@ -494,19 +494,33 @@
         annotation.boxWidth = Math.min(pageWidth, Math.max(Math.min(90, pageWidth), annotation.boxWidth));
         annotation.x = Math.max(bounds.left, Math.min(bounds.right - annotation.boxWidth, annotation.x));
         const minimumHeight = Math.max(34, annotation.size * scale * 1.65);
-        const boxHeight = Math.max(34 / scale, annotation.size * 1.65);
+        const content = element.querySelector(".page-text-content");
+        const boxHeight = Math.max(minimumHeight, content ? content.scrollHeight + 8 : minimumHeight);
         const minimumY = bounds.bottom + annotation.size * 0.25;
-        const maximumY = Math.max(minimumY, bounds.top - boxHeight);
+        const maximumY = Math.max(minimumY, bounds.top - boxHeight / scale);
         annotation.y = Math.max(minimumY, Math.min(maximumY, annotation.y));
         const [x, y] = activePreviewViewport.convertToViewportPoint(annotation.x, annotation.y);
         element.style.left = (x / activePreviewOutputScale) + "px";
         element.style.width = Math.max(90, annotation.boxWidth * scale) + "px";
-        element.style.height = minimumHeight + "px";
+        element.style.height = boxHeight + "px";
         element.style.fontSize = (annotation.size * scale) + "px";
         element.style.color = annotation.color;
-        const content = element.querySelector(".page-text-content");
-        if (content) element.style.height = Math.max(minimumHeight, content.scrollHeight + 8) + "px";
         element.style.top = (y / activePreviewOutputScale - element.offsetHeight) + "px";
+        positionTextControls(element);
+      }
+
+      function positionTextControls(element) {
+        const controls = element.querySelector(".page-text-controls");
+        if (!controls || !element.classList.contains("is-selected")) return;
+        const previewBounds = pagePreviewContent.getBoundingClientRect();
+        const zoom = Math.max(0.5, previewZoom);
+        controls.style.maxWidth = Math.max(120, Math.min(520, (previewBounds.width - 16) / zoom)) + "px";
+        const elementBounds = element.getBoundingClientRect();
+        const controlsWidth = controls.getBoundingClientRect().width;
+        const minimumLeft = previewBounds.left + 8;
+        const maximumLeft = Math.max(minimumLeft, previewBounds.right - controlsWidth - 8);
+        const left = Math.max(minimumLeft, Math.min(elementBounds.left, maximumLeft));
+        controls.style.left = ((left - elementBounds.left) / zoom) + "px";
       }
 
       function selectTextAnnotation(annotationId) {
@@ -516,6 +530,7 @@
           const selected = Number(element.dataset.annotationId) === annotationId;
           element.classList.toggle("is-selected", selected);
           element.title = selected ? "Drag the border to move this text box" : "";
+          if (selected) positionTextControls(element);
         });
       }
 
@@ -570,6 +585,17 @@
           );
           colorControl.append(colorGlyph, colorSwatch, colorInput);
           controls.appendChild(colorControl);
+
+          const fontFamily = document.createElement("select");
+          fontFamily.className = "text-format-font-family";
+          fontFamily.setAttribute("aria-label", "Font family");
+          fontFamily.title = "Font family";
+          fontFamily.innerHTML = '<option value="Helvetica">Arial</option><option value="TimesRoman">Times New Roman</option><option value="Courier">Courier New</option>';
+          fontFamily.value = annotation.fontFamily || "Helvetica";
+          fontFamily.addEventListener("change", () =>
+            updateTextStyle(annotation.id, "fontFamily", fontFamily.value)
+          );
+          controls.appendChild(fontFamily);
 
           const addFormatButton = (label, title, className, content, action) => {
             const button = document.createElement("button");
@@ -638,6 +664,23 @@
           );
           italicButton.setAttribute("aria-pressed", String(Boolean(annotation.italic)));
           addSeparator();
+          const underlineButton = addFormatButton(
+            "Underline",
+            "Underline",
+            "text-format-underline",
+            "U",
+            () => updateTextStyle(annotation.id, "underline", !annotation.underline)
+          );
+          underlineButton.setAttribute("aria-pressed", String(Boolean(annotation.underline)));
+          const strikeButton = addFormatButton(
+            "Strikethrough",
+            "Strikethrough",
+            "text-format-strikethrough",
+            "S",
+            () => updateTextStyle(annotation.id, "strikethrough", !annotation.strikethrough)
+          );
+          strikeButton.setAttribute("aria-pressed", String(Boolean(annotation.strikethrough)));
+          addSeparator();
           addFormatButton(
             "Delete text box",
             "Delete text box",
@@ -655,8 +698,13 @@
           content.dataset.placeholder = "Start typing here...";
           content.spellcheck = false;
           content.textContent = annotation.text;
+          content.style.fontFamily = annotationEditorFontFamily(annotation.fontFamily);
           content.style.fontWeight = annotation.bold ? "700" : "400";
           content.style.fontStyle = annotation.italic ? "italic" : "normal";
+          const decorations = [];
+          if (annotation.underline) decorations.push("underline");
+          if (annotation.strikethrough) decorations.push("line-through");
+          content.style.textDecorationLine = decorations.join(" ") || "none";
           content.style.letterSpacing = (Number(annotation.letterSpacing) || 0) *
             (activePreviewViewport.scale / activePreviewOutputScale) + "px";
           content.addEventListener("focus", () => selectTextAnnotation(annotation.id));
@@ -670,13 +718,12 @@
             }
           });
 
-          const resizeHandle = document.createElement("button");
-          resizeHandle.className = "page-text-resize-handle";
-          resizeHandle.type = "button";
-          resizeHandle.setAttribute("aria-label", "Resize text");
-          resizeHandle.title = "Drag to resize";
-          resizeHandle.innerHTML = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 9 9 3M5 9h4V5" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-          resizeHandle.addEventListener("pointerdown", event => startTextTransform(event, annotation.id, "resize"));
+          const widthHandle = document.createElement("button");
+          widthHandle.className = "page-text-resize-handle page-text-resize-width-handle";
+          widthHandle.type = "button";
+          widthHandle.setAttribute("aria-label", "Resize text box width");
+          widthHandle.title = "Drag to change text box width";
+          widthHandle.addEventListener("pointerdown", event => startTextTransform(event, annotation.id, "resize-width"));
           box.addEventListener("pointerdown", event => {
             if (event.target === box) startTextTransform(event, annotation.id, "move");
           });
@@ -684,7 +731,7 @@
             if (event.target === box) content.focus();
             selectTextAnnotation(annotation.id);
           });
-          box.append(controls, content, resizeHandle);
+          box.append(controls, content, widthHandle);
           textLayer.appendChild(box);
           positionTextAnnotation(annotation, box);
         }
@@ -709,7 +756,10 @@
         event.stopPropagation();
         const page = getActivePreviewPage();
         const annotation = page && page.annotations.find(item => item.id === annotationId);
-        if (!annotation) return;
+        const element = textLayer && textLayer.querySelector(
+          '[data-annotation-id="' + annotationId + '"]'
+        );
+        if (!annotation || !element) return;
         selectTextAnnotation(annotationId);
         activeTextTransform = {
           annotationId,
@@ -717,10 +767,8 @@
           mode,
           startPoint: annotationPointFromEvent(event),
           startClientX: event.clientX,
-          startClientY: event.clientY,
           startX: annotation.x,
           startY: annotation.y,
-          startSize: annotation.size,
           startBoxWidth: annotation.boxWidth,
           changed: false
         };
@@ -739,38 +787,30 @@
         const transform = activeTextTransform;
         let nextX = transform.startX;
         let nextY = transform.startY;
-        let nextSize = transform.startSize;
         let nextWidth = transform.startBoxWidth;
         if (transform.mode === "move") {
           const point = annotationPointFromEvent(event);
           nextX += point.x - transform.startPoint.x;
           nextY += point.y - transform.startPoint.y;
-        } else {
+        } else if (transform.mode === "resize-width") {
           const scale = activePreviewViewport.scale / activePreviewOutputScale * previewZoom;
-          const delta = ((event.clientX - transform.startClientX) +
-            (event.clientY - transform.startClientY)) / (2 * scale);
-          const text = annotation.text || "";
-          const longestLine = Math.max(1, ...text.split("\n").map(line => line.length));
           const availableWidth = activePreviewBounds.right - annotation.x;
-          const availableHeight = annotation.y - activePreviewBounds.bottom;
-          const maxSize = Math.max(6, Math.min(72, availableWidth / (longestLine * 0.72), availableHeight / 1.8));
-          nextSize = Math.max(6, Math.min(maxSize, transform.startSize + delta));
-          nextWidth = Math.min(
-            availableWidth,
-            Math.max(transform.startBoxWidth * nextSize / transform.startSize, longestLine * nextSize * 0.72)
+          nextWidth = Math.max(
+            Math.min(90, availableWidth),
+            Math.min(availableWidth, transform.startBoxWidth +
+              (event.clientX - transform.startClientX) / scale)
           );
         }
         if (!transform.changed &&
             Math.abs(nextX - transform.startX) < 0.5 &&
             Math.abs(nextY - transform.startY) < 0.5 &&
-            Math.abs(nextSize - transform.startSize) < 0.1) return;
+            Math.abs(nextWidth - transform.startBoxWidth) < 0.5) return;
         if (!transform.changed) {
           recordUndo(snapshotPages());
           transform.changed = true;
         }
         annotation.x = nextX;
         annotation.y = nextY;
-        annotation.size = nextSize;
         annotation.boxWidth = nextWidth;
         positionTextAnnotation(annotation, element);
       }
@@ -782,7 +822,7 @@
         activeTextTransform = null;
         if (!changed) return;
         updateToolbar();
-        annotationFeedback.textContent = mode === "move" ? "Text moved." : "Text resized.";
+        annotationFeedback.textContent = mode === "move" ? "Text moved." : "Text box resized.";
       }
 
       function saveAnnotation(annotation) {
@@ -858,6 +898,9 @@
             size,
             bold: false,
             italic: false,
+            underline: false,
+            strikethrough: false,
+            fontFamily: "Helvetica",
             letterSpacing: 0,
             boxWidth: Math.min(180, activePreviewBounds.right - point.x)
           };
@@ -867,7 +910,7 @@
             '[data-annotation-id="' + annotation.id + '"] .page-text-content'
           );
           if (editor) editor.focus();
-          annotationFeedback.textContent = "Type in the box. Drag its border to move it or its corner to resize.";
+          annotationFeedback.textContent = "Type in the box. Drag the border to move it or the right handle to resize its width. Height grows with the text.";
           return;
         }
         activeStroke = {
@@ -1328,10 +1371,72 @@
       }
 
       function annotationFontName(annotation) {
-        if (annotation.bold && annotation.italic) return "HelveticaBoldOblique";
-        if (annotation.bold) return "HelveticaBold";
-        if (annotation.italic) return "HelveticaOblique";
-        return "Helvetica";
+        const families = {
+          Helvetica: {
+            regular: "Helvetica",
+            bold: "HelveticaBold",
+            italic: "HelveticaOblique",
+            boldItalic: "HelveticaBoldOblique"
+          },
+          TimesRoman: {
+            regular: "TimesRoman",
+            bold: "TimesRomanBold",
+            italic: "TimesRomanItalic",
+            boldItalic: "TimesRomanBoldItalic"
+          },
+          Courier: {
+            regular: "Courier",
+            bold: "CourierBold",
+            italic: "CourierOblique",
+            boldItalic: "CourierBoldOblique"
+          }
+        };
+        const styles = families[annotation.fontFamily] || families.Helvetica;
+        if (annotation.bold && annotation.italic) return styles.boldItalic;
+        if (annotation.bold) return styles.bold;
+        if (annotation.italic) return styles.italic;
+        return styles.regular;
+      }
+
+      function annotationEditorFontFamily(fontFamily) {
+        if (fontFamily === "TimesRoman") return '"Times New Roman", Times, serif';
+        if (fontFamily === "Courier") return '"Courier New", Courier, monospace';
+        return "Arial, Helvetica, sans-serif";
+      }
+
+      function annotationTextLines(annotation, font) {
+        const lines = [];
+        const maxWidth = Math.max(1, annotation.boxWidth);
+        const letterSpacing = Number(annotation.letterSpacing) || 0;
+        const measure = text => font.widthOfTextAtSize(text, annotation.size) +
+          Math.max(0, text.length - 1) * letterSpacing;
+        for (const paragraph of annotation.text.split(/\r?\n/)) {
+          let line = "";
+          const tokens = paragraph.match(/\s+|[^\s]+/g) || [];
+          for (const token of tokens) {
+            const candidate = line + token;
+            if (line && measure(candidate) > maxWidth) {
+              lines.push(line.trimEnd());
+              line = token.trimStart();
+            } else {
+              line = candidate;
+            }
+            if (measure(line) > maxWidth) {
+              let segment = "";
+              for (const character of line) {
+                if (segment && measure(segment + character) > maxWidth) {
+                  lines.push(segment);
+                  segment = character;
+                } else {
+                  segment += character;
+                }
+              }
+              line = segment;
+            }
+          }
+          lines.push(line);
+        }
+        return lines;
       }
 
       function applyAnnotations(pdfPage, annotations, fonts) {
@@ -1339,15 +1444,48 @@
           const color = pdfColorFromHex(annotation.color);
           if (annotation.type === "text") {
             if (!annotation.text.trim()) continue;
-            pdfPage.drawText(annotation.text, {
+            const font = fonts[annotationFontName(annotation)];
+            const hasDecoration = Boolean(annotation.underline || annotation.strikethrough);
+            const lineHeight = annotation.size * 1.25;
+            const textOptions = {
               x: annotation.x,
               y: annotation.y,
               size: annotation.size,
               maxWidth: annotation.boxWidth,
               characterSpacing: Number(annotation.letterSpacing) || 0,
               color,
-              font: fonts[annotationFontName(annotation)]
-            });
+              font
+            };
+            if (hasDecoration) textOptions.lineHeight = lineHeight;
+            pdfPage.drawText(annotation.text, textOptions);
+            if (hasDecoration) {
+              const thickness = Math.max(0.5, annotation.size / 18);
+              annotationTextLines(annotation, font).forEach((line, index) => {
+                if (!line.trim()) return;
+                const lineWidth = Math.min(
+                  annotation.boxWidth,
+                  font.widthOfTextAtSize(line, annotation.size) +
+                    Math.max(0, line.length - 1) * (Number(annotation.letterSpacing) || 0)
+                );
+                const baseline = annotation.y - index * lineHeight;
+                if (annotation.underline) {
+                  pdfPage.drawLine({
+                    start: { x: annotation.x, y: baseline - annotation.size * 0.12 },
+                    end: { x: annotation.x + lineWidth, y: baseline - annotation.size * 0.12 },
+                    thickness,
+                    color
+                  });
+                }
+                if (annotation.strikethrough) {
+                  pdfPage.drawLine({
+                    start: { x: annotation.x, y: baseline + annotation.size * 0.3 },
+                    end: { x: annotation.x + lineWidth, y: baseline + annotation.size * 0.3 },
+                    thickness,
+                    color
+                  });
+                }
+              });
+            }
             continue;
           }
 

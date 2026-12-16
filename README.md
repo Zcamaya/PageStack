@@ -11,7 +11,7 @@ The site also includes a short usage guide and FAQ below the editor, plus About,
 - See page previews and identify each PDF by its randomly assigned colored outline. Outlines are only shown in the editor and are not added to the merged PDF.
 - Drag page cards to change the final page order.
 - Double-click a page to open a centered, full-page preview. Press Esc or click outside the preview to close it.
-- Add text by selecting Text and clicking on the page to create an editable text box. Its floating toolbar adjusts color, size, character spacing, bold, and italic; it also deletes the box. Drag the box border to move it or use its corner handle to resize it. Select Draw or Highlight and drag over the page to mark it; choose a color and size in the preview toolbar.
+- Add text by selecting Text and clicking on the page to create an editable text box. Its floating toolbar adjusts color, font family, size, character spacing, bold, italic, underline, and strikethrough; it also deletes the box. Drag the box border to move it, or use the right handle to resize its width. The box height grows with its text. Select Draw or Highlight and drag over the page to mark it; choose a color and size in the preview toolbar.
 - Select Eraser and drag across a drawing or highlight to remove that complete mark. Erasing and text deletion can be undone.
 - Zoom the page with the preview's +/− controls, use Fit to return to the fitted view, or hold Ctrl/Cmd and scroll over the preview to zoom around the pointer.
 - Use the preview's left/right arrow buttons or keyboard arrow keys to navigate pages in the current page order.
