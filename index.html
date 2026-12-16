@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f5f6f8">
   <meta name="description" content="Combine PDFs, reorder or remove pages, add text and marks, and save your edited PDF in your browser with Paperstack.">
   <title>Free Online PDF Editor — Paperstack</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=direct-print-1">
 </head>
 <body>
   <div class="app">
@@ -111,7 +111,7 @@
           </details>
           <details>
             <summary>How do I save the edited PDF?</summary>
-            <p><strong>Save</strong> is available when pages from one PDF are included. If that PDF was opened with the browser file picker, it can be overwritten after confirmation. With multiple PDFs, Save is disabled; choose <strong>Download</strong> to export a merged copy. Use <strong>Print</strong> to open an in-app PDF preview, then select Print to open the browser print dialog. Files added by drag and drop or browsers without write access may use Save As or download instead.</p>
+            <p><strong>Save</strong> is available when pages from one PDF are included. If that PDF was opened with the browser file picker, it can be overwritten after confirmation. With multiple PDFs, Save is disabled; choose <strong>Download</strong> to export a merged copy. Use <strong>Print</strong> to open the browser print dialog for the edited PDF. Files added by drag and drop or browsers without write access may use Save As or download instead.</p>
           </details>
           <details>
             <summary>Will saving annotations make the PDF larger?</summary>
@@ -191,26 +191,11 @@
     </section>
   </div>
 
-  <div class="page-preview-overlay print-preview-overlay" id="print-preview-overlay" hidden>
-    <section class="page-preview-dialog print-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="print-preview-title">
-      <header class="page-preview-header">
-        <h2 id="print-preview-title">Print edited PDF</h2>
-        <button class="page-preview-close" id="print-preview-close" type="button" aria-label="Close print preview" title="Close print preview">
-          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m6 6 8 8m0-8-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        </button>
-      </header>
-      <p class="print-preview-help">Review the PDF below, then choose Print to open your browser’s print dialog.</p>
-      <iframe class="print-preview-frame" id="print-preview-frame" title="Edited PDF print preview"></iframe>
-      <footer class="print-preview-actions">
-        <button class="btn" id="print-preview-cancel" type="button">Close</button>
-        <button class="btn btn-primary" id="print-preview-action" type="button" disabled>Print</button>
-      </footer>
-    </section>
-  </div>
+  <iframe class="direct-print-frame" id="print-frame" title="Edited PDF print source" aria-hidden="true" tabindex="-1"></iframe>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
-  <script src="app.js?v=pdf-annotations-11"></script>
+  <script src="app.js?v=pdf-annotations-12"></script>
 </body>
 </html>
 

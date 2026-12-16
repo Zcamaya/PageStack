@@ -13,14 +13,10 @@
       const saveButton = document.getElementById("save-pdf");
       const downloadButton = document.getElementById("download-pdf");
       const printButton = document.getElementById("print-pdf");
+      const printFrame = document.getElementById("print-frame");
       const dropZone = document.getElementById("drop-zone");
       const status = document.getElementById("status");
       const pagePreviewOverlay = document.getElementById("page-preview-overlay");
-      const printPreviewOverlay = document.getElementById("print-preview-overlay");
-      const printPreviewFrame = document.getElementById("print-preview-frame");
-      const printPreviewClose = document.getElementById("print-preview-close");
-      const printPreviewCancel = document.getElementById("print-preview-cancel");
-      const printPreviewAction = document.getElementById("print-preview-action");
       const pagePreviewTitle = document.getElementById("page-preview-title");
       const pagePreviewContent = document.getElementById("page-preview-content");
       const pagePreviewClose = document.getElementById("page-preview-close");
@@ -81,7 +77,7 @@
       let nextAnnotationId = 0;
       let nextPdfAnnotationId = 0;
       let activeThumbnailRenders = 0;
-      let printPreviewUrl = null;
+      let printFrameUrl = null;
 
       const thumbnailObserver = "IntersectionObserver" in window
         ? new IntersectionObserver(entries => {
@@ -127,25 +123,36 @@
         selectedTextAnnotationId = null;
       }
 
-      function showPrintPreview(bytes) {
-        if (printPreviewUrl) URL.revokeObjectURL(printPreviewUrl);
-        printPreviewUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-        printPreviewAction.disabled = true;
-        printPreviewFrame.onload = () => {
-          if (printPreviewUrl) printPreviewAction.disabled = false;
+      function printPdf(bytes) {
+        if (printFrameUrl) URL.revokeObjectURL(printFrameUrl);
+        const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+        printFrameUrl = url;
+        printFrame.onload = () => {
+          if (printFrameUrl !== url) return;
+          printFrame.onload = null;
+          try {
+            const printWindow = printFrame.contentWindow;
+            if (!printWindow) throw new Error("The PDF print frame is not available.");
+            printWindow.addEventListener("afterprint", () => {
+              if (printFrameUrl !== url) return;
+              printFrameUrl = null;
+              printFrame.src = "about:blank";
+              URL.revokeObjectURL(url);
+              if (!printButton.disabled) printButton.focus();
+            }, { once: true });
+            printWindow.focus();
+            printWindow.print();
+          } catch (error) {
+            console.error("Could not open the browser print dialog:", error);
+            setStatus("Could not open the browser print dialog.", "error");
+            if (printFrameUrl === url) {
+              printFrameUrl = null;
+              printFrame.src = "about:blank";
+              URL.revokeObjectURL(url);
+            }
+          }
         };
-        printPreviewFrame.src = printPreviewUrl;
-        printPreviewOverlay.hidden = false;
-        printPreviewClose.focus();
-      }
-
-      function closePrintPreview() {
-        printPreviewOverlay.hidden = true;
-        printPreviewFrame.src = "about:blank";
-        printPreviewAction.disabled = true;
-        if (printPreviewUrl) URL.revokeObjectURL(printPreviewUrl);
-        printPreviewUrl = null;
-        if (!printButton.disabled) printButton.focus();
+        printFrame.src = url;
       }
 
       async function showPagePreview(page) {
@@ -1957,10 +1964,6 @@
       });
 
       document.addEventListener("keydown", event => {
-        if (event.key === "Escape" && !printPreviewOverlay.hidden) {
-          closePrintPreview();
-          return;
-        }
         if (event.key === "Escape" && !pagePreviewOverlay.hidden) {
           closePagePreview();
           return;
@@ -2384,8 +2387,8 @@
               "success"
             );
           } else if (shouldPrint) {
-            showPrintPreview(output);
-            setStatus("Print preview is ready. Choose Print to open the browser print dialog.", "success");
+            printPdf(output);
+            setStatus("Opening the browser print dialog…", "");
           } else {
             const url = URL.createObjectURL(new Blob([output], { type: "application/pdf" }));
             const link = document.createElement("a");
@@ -2419,22 +2422,6 @@
       saveButton.addEventListener("click", () => exportPdf(true));
       downloadButton.addEventListener("click", () => exportPdf(false));
       printButton.addEventListener("click", () => exportPdf(false, true));
-      printPreviewClose.addEventListener("click", closePrintPreview);
-      printPreviewCancel.addEventListener("click", closePrintPreview);
-      printPreviewOverlay.addEventListener("click", event => {
-        if (event.target === printPreviewOverlay) closePrintPreview();
-      });
-      printPreviewAction.addEventListener("click", () => {
-        try {
-          const printWindow = printPreviewFrame.contentWindow;
-          if (!printWindow || !printPreviewUrl) throw new Error("The print preview is not ready.");
-          printWindow.focus();
-          printWindow.print();
-        } catch (error) {
-          console.error("Could not open the embedded PDF print dialog:", error);
-          setStatus("Could not open the print dialog from the embedded preview.", "error");
-        }
-      });
 
       ["dragenter", "dragover"].forEach(type => dropZone.addEventListener(type, event => {
         if (!event.dataTransfer.types.includes("Files")) return;

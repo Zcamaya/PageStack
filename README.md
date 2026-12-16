@@ -16,7 +16,7 @@ The site also includes a short usage guide and FAQ below the editor, plus About,
 - Zoom the page with the preview's +/− controls, use Fit to return to the fitted view, or hold Ctrl/Cmd and scroll over the preview to zoom around the pointer.
 - Use the preview's left/right arrow buttons or keyboard arrow keys to navigate pages in the current page order.
 - Text, drawings, and highlights are included in the merged PDF. Use Undo/Redo to revert or restore annotations.
-- Page thumbnails display saved annotations. Use Print to preview the edited PDF in the app, then open the browser print dialog from the preview.
+- Page thumbnails display saved annotations. Use Print to open the browser print dialog directly for the edited PDF.
 - PDFs exported with annotations store text as FreeText and drawings and freehand highlights as Ink annotations, plus embedded Paperstack edit data and unmarked page copies. Freehand highlights use translucent Ink strokes to preserve their shape and thickness in other viewers. Viewer editing support varies; attachments increase file size.
 - When reopening a PDF, Paperstack also converts supported FreeText, Ink, and Highlight annotations saved by other PDF viewers into editable annotations.
 - Remove individual pages or clear the entire workspace.
