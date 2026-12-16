@@ -1,0 +1,20 @@
+# Paperstack PDF Editor
+
+A lightweight PDF page editor that runs in your browser. Open `index.html` in a modern browser while connected to the internet; PDF.js and pdf-lib are loaded from CDN. The interface, styles, and application logic are kept separately in `index.html`, `styles.css`, and `app.js`.
+
+## Features
+
+- Add multiple PDF files at once, or drag and drop them into the editor.
+- See page previews and identify each PDF by its randomly assigned colored outline. Outlines are only shown in the editor and are not added to the merged PDF.
+- Drag page cards to change the final page order.
+- Double-click a page to open a centered, full-page preview. Press Esc or click outside the preview to close it.
+- Add text by selecting Text and clicking on the page to create an editable text box. Its floating toolbar adjusts color, size, character spacing, bold, and italic; it also deletes the box. Drag the box border to move it or use its corner handle to resize it. Select Draw or Highlight and drag over the page to mark it; choose a color and size in the preview toolbar.
+- Select Eraser and drag across a drawing or highlight to remove that complete mark. Erasing and text deletion can be undone.
+- Zoom the page with the preview's +/− controls, use Fit to return to the fitted view, or hold Ctrl/Cmd and scroll over the preview to zoom around the pointer.
+- Use the preview's left/right arrow buttons or keyboard arrow keys to navigate pages in the current page order.
+- Text, drawings, and highlights are included in the merged PDF. Use Undo/Redo to revert or restore annotations.
+- Remove individual pages or clear the entire workspace.
+- Undo and redo additions, removals, clearing, and reordering with the toolbar or Ctrl/Cmd+Z, Ctrl/Cmd+Y, and Ctrl/Cmd+Shift+Z.
+- Merge the remaining pages and download the result as `merged.pdf`.
+
+PDF files are read and processed locally in your browser; they are not uploaded to a server. Refreshing the page clears the current workspace.

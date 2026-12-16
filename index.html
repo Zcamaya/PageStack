@@ -1,0 +1,134 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f8">
+  <title>Paperstack — PDF editor</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 4v4h4M8.5 13h7M8.5 16h7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </span>
+        Paperstack
+      </div>
+      <div class="privacy">
+        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 2.5 3.5 5v4.1c0 4 2.8 6.8 6.5 8.4 3.7-1.6 6.5-4.4 6.5-8.4V5L10 2.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="m7.3 9.9 1.8 1.8 3.7-3.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Your files stay on your device
+      </div>
+    </header>
+
+    <main>
+      <section class="intro">
+        <p class="eyebrow">PDF workspace</p>
+        <h1>Put your pages in order.</h1>
+        <p class="subtitle">Combine PDFs, rearrange pages, and remove what you don’t need. Drop in multiple files to get started.</p>
+      </section>
+
+      <section class="workspace" aria-label="PDF page editor">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <span class="count" id="page-count"><strong>0</strong> pages</span>
+            <button class="btn" id="undo-action" type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled>
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M7.5 6 3.5 9.5l4 3.5M4 9.5h7a5 5 0 0 1 5 5v1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Undo
+            </button>
+            <button class="btn" id="redo-action" type="button" aria-label="Redo" title="Redo (Ctrl+Y)" disabled>
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m12.5 6 4 3.5-4 3.5m3.5-3.5h-7a5 5 0 0 0-5 5v1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Redo
+            </button>
+          </div>
+          <div class="toolbar-right">
+            <button class="btn" id="add-files" type="button">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+              Add PDFs
+            </button>
+            <button class="btn btn-quiet" id="clear-pages" type="button" disabled>Clear all</button>
+            <button class="btn btn-primary" id="merge-pdf" type="button" disabled>
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3v9m0 0 3-3m-3 3L7 9m-3 5v2.5c0 .8.7 1.5 1.5 1.5h9c.8 0 1.5-.7 1.5-1.5V14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Merge &amp; download
+            </button>
+          </div>
+        </div>
+        <div class="drop-zone" id="drop-zone">
+          <div class="empty" id="empty-state">
+            <div class="empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 32 32" fill="none"><path d="M10 4.5h9l6 6v16H10a2.5 2.5 0 0 1-2.5-2.5V7A2.5 2.5 0 0 1 10 4.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M19 5v6h6M12 17h10M12 21h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            </div>
+            <h2>Start with your PDFs</h2>
+            <p>Add one or more files. Pages from the same PDF share a colored outline so they’re easy to spot.</p>
+            <button class="btn btn-primary" id="choose-files" type="button">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+              Choose PDF files
+            </button>
+            <span class="hint">or drag and drop PDFs anywhere in this area</span>
+            <span class="hint">Double-click a page to preview it full-size.</span>
+          </div>
+          <div class="page-grid" id="page-grid" aria-live="polite"></div>
+          <div class="status" id="status" role="status" aria-live="polite"></div>
+        </div>
+      </section>
+    </main>
+    <input id="file-input" type="file" accept="application/pdf,.pdf" multiple>
+  </div>
+
+  <div class="page-preview-overlay" id="page-preview-overlay" hidden>
+    <section class="page-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="page-preview-title">
+      <header class="page-preview-header">
+        <h2 id="page-preview-title">Page preview</h2>
+        <div class="page-preview-navigation" aria-label="Page navigation">
+          <button class="page-preview-arrow" id="preview-previous-page" type="button" aria-label="Previous page" title="Previous page">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m12.5 4-6 6 6 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <span id="preview-page-position">1 / 1</span>
+          <button class="page-preview-arrow" id="preview-next-page" type="button" aria-label="Next page" title="Next page">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m7.5 4 6 6-6 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div class="preview-zoom-controls" role="group" aria-label="Preview zoom">
+            <button class="page-preview-arrow" id="preview-zoom-out" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+            <span id="preview-zoom-level" aria-live="polite">100%</span>
+            <button class="page-preview-arrow" id="preview-zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+            <button class="preview-fit-button" id="preview-zoom-fit" type="button" title="Fit page to preview">Fit</button>
+          </div>
+          <button class="page-preview-close" id="page-preview-close" type="button" aria-label="Close page preview" title="Close preview">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m6 6 8 8m0-8-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="annotation-toolbar" aria-label="Page annotation tools">
+        <div class="annotation-tools" role="group" aria-label="Choose an annotation tool">
+          <button class="annotation-tool is-active" type="button" data-annotation-tool="view" aria-pressed="true">View</button>
+          <button class="annotation-tool" type="button" data-annotation-tool="text" aria-pressed="false">Text</button>
+          <button class="annotation-tool" type="button" data-annotation-tool="draw" aria-pressed="false">Draw</button>
+          <button class="annotation-tool" type="button" data-annotation-tool="highlight" aria-pressed="false">Highlight</button>
+          <button class="annotation-tool" type="button" data-annotation-tool="erase" aria-pressed="false">Eraser</button>
+        </div>
+        <div class="annotation-tools" role="group" aria-label="Undo or redo edits">
+          <button class="annotation-tool" id="preview-undo" type="button" title="Undo last edit" disabled>Undo</button>
+          <button class="annotation-tool" id="preview-redo" type="button" title="Redo last edit" disabled>Redo</button>
+        </div>
+        <label class="annotation-option" id="annotation-color-option">
+          Color
+          <input id="annotation-color" type="color" value="#e34b65">
+        </label>
+        <label class="annotation-option annotation-size-option" id="annotation-size-option">
+          <span id="annotation-size-label">Size</span> <output id="annotation-size-value" for="annotation-size">4</output>
+          <input id="annotation-size" type="range" min="1" max="24" value="4">
+        </label>
+        <span class="annotation-feedback" id="annotation-feedback" role="status">Choose Text, Draw, Highlight, or Eraser to edit this page.</span>
+      </div>
+      <div class="page-preview-content" id="page-preview-content" aria-live="polite"></div>
+      <p class="page-preview-help">Drag a text box border to move it; use its corner to resize or its Delete button to remove it. Zoom follows the pointer while you hold Ctrl/Cmd and scroll. View mode does not draw. Press Esc or click outside to close.</p>
+    </section>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
+

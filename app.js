@@ -1,0 +1,1371 @@
+﻿(() => {
+      "use strict";
+
+      const fileInput = document.getElementById("file-input");
+      const pageGrid = document.getElementById("page-grid");
+      const emptyState = document.getElementById("empty-state");
+      const pageCount = document.getElementById("page-count");
+      const undoButton = document.getElementById("undo-action");
+      const redoButton = document.getElementById("redo-action");
+      const addFilesButton = document.getElementById("add-files");
+      const chooseFilesButton = document.getElementById("choose-files");
+      const clearButton = document.getElementById("clear-pages");
+      const mergeButton = document.getElementById("merge-pdf");
+      const dropZone = document.getElementById("drop-zone");
+      const status = document.getElementById("status");
+      const pagePreviewOverlay = document.getElementById("page-preview-overlay");
+      const pagePreviewTitle = document.getElementById("page-preview-title");
+      const pagePreviewContent = document.getElementById("page-preview-content");
+      const pagePreviewClose = document.getElementById("page-preview-close");
+      const previousPageButton = document.getElementById("preview-previous-page");
+      const nextPageButton = document.getElementById("preview-next-page");
+      const previewPagePosition = document.getElementById("preview-page-position");
+      const previewZoomOutButton = document.getElementById("preview-zoom-out");
+      const previewZoomInButton = document.getElementById("preview-zoom-in");
+      const previewZoomFitButton = document.getElementById("preview-zoom-fit");
+      const previewZoomLevel = document.getElementById("preview-zoom-level");
+      const annotationColorInput = document.getElementById("annotation-color");
+      const annotationColorOption = document.getElementById("annotation-color-option");
+      const annotationSizeInput = document.getElementById("annotation-size");
+      const annotationSizeOption = document.getElementById("annotation-size-option");
+      const annotationSizeValue = document.getElementById("annotation-size-value");
+      const annotationSizeLabel = document.getElementById("annotation-size-label");
+      const annotationFeedback = document.getElementById("annotation-feedback");
+      const previewUndoButton = document.getElementById("preview-undo");
+      const previewRedoButton = document.getElementById("preview-redo");
+      const annotationToolButtons = Array.from(document.querySelectorAll("[data-annotation-tool]"));
+      const pages = [];
+      const undoStack = [];
+      const redoStack = [];
+      const historyLimit = 100;
+      const annotationSizes = { text: 16, draw: 4, highlight: 5, erase: 18 };
+      const annotationColors = { text: "#202124", draw: "#e34b65", highlight: "#ffe45c" };
+      let nextPageId = 0;
+      let nextDocumentId = 0;
+      let nextHue = Math.floor(Math.random() * 360);
+      let dragPageId = null;
+      let isLoading = false;
+      let previewRequestId = 0;
+      let activePreviewPageId = null;
+      let activePreviewViewport = null;
+      let activePreviewBounds = null;
+      let activePreviewOutputScale = 1;
+      let activePreviewFitScale = 1;
+      let activePreviewPdf = null;
+      let activePreviewPdfPage = null;
+      let activePreviewRenderTask = null;
+      let previewQualityTimer = null;
+      let previewRenderVersion = 0;
+      let previewZoom = 1;
+      let annotationLayer = null;
+      let textLayer = null;
+      let selectedAnnotationTool = "view";
+      let activeStroke = null;
+      let activeEraser = null;
+      let activeTextTransform = null;
+      let selectedTextAnnotationId = null;
+      let nextAnnotationId = 0;
+
+      if (window.pdfjsLib) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc =
+          "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      }
+
+      function setStatus(message, kind) {
+        status.textContent = message;
+        status.className = "status" + (kind ? " " + kind : "");
+      }
+
+      function closePagePreview() {
+        previewRequestId++;
+        if (previewQualityTimer) clearTimeout(previewQualityTimer);
+        previewQualityTimer = null;
+        previewRenderVersion++;
+        if (activePreviewRenderTask) activePreviewRenderTask.cancel();
+        activePreviewRenderTask = null;
+        if (activePreviewPdf) activePreviewPdf.destroy();
+        activePreviewPdf = null;
+        activePreviewPdfPage = null;
+        pagePreviewOverlay.hidden = true;
+        pagePreviewContent.replaceChildren();
+        activePreviewPageId = null;
+        activePreviewViewport = null;
+        activePreviewBounds = null;
+        annotationLayer = null;
+        textLayer = null;
+        activeStroke = null;
+        activeEraser = null;
+        activeTextTransform = null;
+        selectedTextAnnotationId = null;
+      }
+
+      async function showPagePreview(page) {
+        if (previewQualityTimer) clearTimeout(previewQualityTimer);
+        previewQualityTimer = null;
+        previewRenderVersion++;
+        if (activePreviewRenderTask) activePreviewRenderTask.cancel();
+        activePreviewRenderTask = null;
+        if (activePreviewPdf) activePreviewPdf.destroy();
+        activePreviewPdf = null;
+        activePreviewPdfPage = null;
+        const requestId = ++previewRequestId;
+        activePreviewPageId = page.id;
+        selectedTextAnnotationId = null;
+        activePreviewViewport = null;
+        activePreviewBounds = null;
+        annotationLayer = null;
+        textLayer = null;
+        activeStroke = null;
+        activeEraser = null;
+        activeTextTransform = null;
+        selectedAnnotationTool = "view";
+        annotationToolButtons.forEach(button => {
+          const active = button.dataset.annotationTool === selectedAnnotationTool;
+          button.classList.toggle("is-active", active);
+          button.setAttribute("aria-pressed", String(active));
+        });
+        pagePreviewTitle.textContent = page.fileName + " — Page " + (page.pageIndex + 1);
+        updatePreviewNavigation();
+        pagePreviewContent.replaceChildren();
+        const loading = document.createElement("span");
+        loading.className = "page-loading";
+        loading.textContent = "Loading full-page preview…";
+        pagePreviewContent.appendChild(loading);
+        pagePreviewOverlay.hidden = false;
+        updateZoomControls();
+        pagePreviewClose.focus();
+
+        if (!window.pdfjsLib) {
+          loading.textContent = "Preview unavailable. Check your internet connection and reload the page.";
+          return;
+        }
+
+        let pdf;
+        let renderTask;
+        try {
+          pdf = await pdfjsLib.getDocument({ data: page.bytes.slice() }).promise;
+          const pdfPage = await pdf.getPage(page.pageIndex + 1);
+          const baseViewport = pdfPage.getViewport({ scale: 1 });
+          const availableWidth = Math.max(100, pagePreviewContent.clientWidth - 32);
+          const availableHeight = Math.max(100, pagePreviewContent.clientHeight - 32);
+          const fitScale = Math.min(availableWidth / baseViewport.width, availableHeight / baseViewport.height);
+          const renderScale = fitScale;
+          const maxDimensionScale = Math.min(
+            4096 / (baseViewport.width * renderScale),
+            4096 / (baseViewport.height * renderScale)
+          );
+          const outputScale = Math.min(
+            (window.devicePixelRatio || 1) * previewZoom,
+            4,
+            maxDimensionScale
+          );
+          const viewport = pdfPage.getViewport({ scale: renderScale * outputScale });
+          const [left, bottom, right, top] = viewport.viewBox;
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.ceil(viewport.width);
+          canvas.height = Math.ceil(viewport.height);
+          canvas.style.width = (viewport.width / outputScale) + "px";
+          canvas.style.height = (viewport.height / outputScale) + "px";
+          renderTask = pdfPage.render({ canvasContext: canvas.getContext("2d"), viewport });
+          activePreviewRenderTask = renderTask;
+          await renderTask.promise;
+          if (activePreviewRenderTask === renderTask) activePreviewRenderTask = null;
+          if (requestId !== previewRequestId || pagePreviewOverlay.hidden) return;
+          const surface = document.createElement("div");
+          surface.className = "page-edit-surface";
+          surface.dataset.baseWidth = String(viewport.width / outputScale);
+          surface.dataset.baseHeight = String(viewport.height / outputScale);
+          surface.dataset.zoomOffsetX = "0";
+          surface.dataset.zoomOffsetY = "0";
+          const layerStack = document.createElement("div");
+          layerStack.className = "page-edit-layer-stack";
+          layerStack.style.width = canvas.style.width;
+          layerStack.style.height = canvas.style.height;
+          annotationLayer = document.createElement("canvas");
+          annotationLayer.className = "page-annotation-layer";
+          annotationLayer.width = canvas.width;
+          annotationLayer.height = canvas.height;
+          textLayer = document.createElement("div");
+          textLayer.className = "page-text-layer";
+          layerStack.append(canvas, annotationLayer, textLayer);
+          surface.appendChild(layerStack);
+          pagePreviewContent.replaceChildren(surface);
+          activePreviewViewport = viewport;
+          activePreviewBounds = { left, bottom, right, top };
+          activePreviewOutputScale = outputScale;
+          activePreviewFitScale = fitScale;
+          applyPreviewZoom(null, true);
+          annotationLayer.addEventListener("pointerdown", handleAnnotationPointerDown);
+          annotationLayer.addEventListener("pointermove", handleAnnotationPointerMove);
+          annotationLayer.addEventListener("pointerup", finishAnnotationStroke);
+          annotationLayer.addEventListener("pointercancel", finishAnnotationStroke);
+          updateAnnotationToolState();
+          renderAnnotationLayer();
+          activePreviewPdf = pdf;
+          activePreviewPdfPage = pdfPage;
+          pdf = null;
+          if (outputScale + 0.01 < Math.min((window.devicePixelRatio || 1) * previewZoom, 4, maxDimensionScale)) {
+            schedulePreviewQualityRender();
+          }
+        } catch (error) {
+          if (error.name !== "RenderingCancelledException") {
+            if (requestId === previewRequestId && !pagePreviewOverlay.hidden) {
+              loading.textContent = "Could not render this page preview.";
+            }
+            console.error("Could not render full-page preview:", error);
+          }
+        } finally {
+          if (activePreviewRenderTask === renderTask) activePreviewRenderTask = null;
+          if (pdf) pdf.destroy();
+        }
+      }
+
+      function getActivePreviewPage() {
+        return pages.find(page => page.id === activePreviewPageId);
+      }
+
+      function updatePreviewNavigation() {
+        const index = pages.findIndex(page => page.id === activePreviewPageId);
+        previewPagePosition.textContent = index < 0 ? "0 / 0" : (index + 1) + " / " + pages.length;
+        previousPageButton.disabled = index <= 0;
+        nextPageButton.disabled = index < 0 || index >= pages.length - 1;
+      }
+
+      function navigatePreviewPage(direction) {
+        const index = pages.findIndex(page => page.id === activePreviewPageId);
+        const page = pages[index + direction];
+        if (page) showPagePreview(page);
+      }
+
+      function updateZoomControls() {
+        previewZoomLevel.textContent = Math.round(previewZoom * 100) + "%";
+        previewZoomOutButton.disabled = previewZoom <= 0.5;
+        previewZoomInButton.disabled = previewZoom >= 3;
+      }
+
+      function getZoomAnchor(clientX, clientY) {
+        if (!annotationLayer || !activePreviewViewport) return null;
+        const bounds = annotationLayer.getBoundingClientRect();
+        const canvasX = Math.max(0, Math.min(annotationLayer.width,
+          (clientX - bounds.left) * activePreviewOutputScale / previewZoom));
+        const canvasY = Math.max(0, Math.min(annotationLayer.height,
+          (clientY - bounds.top) * activePreviewOutputScale / previewZoom));
+        const [x, y] = activePreviewViewport.convertToPdfPoint(canvasX, canvasY);
+        return {
+          point: {
+            x: Math.max(activePreviewBounds.left, Math.min(activePreviewBounds.right, x)),
+            y: Math.max(activePreviewBounds.bottom, Math.min(activePreviewBounds.top, y))
+          },
+          clientX,
+          clientY
+        };
+      }
+
+      function applyPreviewZoom(anchor, resetScroll) {
+        const surface = pagePreviewContent.querySelector(".page-edit-surface");
+        if (!surface) return;
+        const layerStack = surface.querySelector(".page-edit-layer-stack");
+        const baseWidth = Number(surface.dataset.baseWidth);
+        const baseHeight = Number(surface.dataset.baseHeight);
+        surface.style.width = (baseWidth * previewZoom) + "px";
+        surface.style.height = (baseHeight * previewZoom) + "px";
+        layerStack.style.transform = "scale(" + previewZoom + ")";
+        if (resetScroll) {
+          surface.dataset.zoomOffsetX = "0";
+          surface.dataset.zoomOffsetY = "0";
+          surface.style.transform = "translate(0px, 0px)";
+          pagePreviewContent.scrollLeft = 0;
+          pagePreviewContent.scrollTop = 0;
+        } else if (anchor && activePreviewViewport) {
+          const [anchorX, anchorY] = activePreviewViewport.convertToViewportPoint(
+            anchor.point.x,
+            anchor.point.y
+          );
+          const surfaceBounds = surface.getBoundingClientRect();
+          pagePreviewContent.scrollLeft +=
+            surfaceBounds.left + anchorX / activePreviewOutputScale * previewZoom - anchor.clientX;
+          pagePreviewContent.scrollTop +=
+            surfaceBounds.top + anchorY / activePreviewOutputScale * previewZoom - anchor.clientY;
+          const adjustedBounds = surface.getBoundingClientRect();
+          const offsetX = Number(surface.dataset.zoomOffsetX) +
+            anchor.clientX - (adjustedBounds.left + anchorX / activePreviewOutputScale * previewZoom);
+          const offsetY = Number(surface.dataset.zoomOffsetY) +
+            anchor.clientY - (adjustedBounds.top + anchorY / activePreviewOutputScale * previewZoom);
+          surface.dataset.zoomOffsetX = String(offsetX);
+          surface.dataset.zoomOffsetY = String(offsetY);
+          surface.style.transform = "translate(" + offsetX + "px, " + offsetY + "px)";
+        }
+      }
+
+      function schedulePreviewQualityRender() {
+        if (previewQualityTimer) clearTimeout(previewQualityTimer);
+        const renderVersion = ++previewRenderVersion;
+        const pageId = activePreviewPageId;
+        if (activePreviewRenderTask && activePreviewPdfPage) {
+          activePreviewRenderTask.cancel();
+          activePreviewRenderTask = null;
+        }
+        previewQualityTimer = setTimeout(() => {
+          previewQualityTimer = null;
+          renderPreviewAtCurrentZoom(pageId, renderVersion);
+        }, 180);
+      }
+
+      async function renderPreviewAtCurrentZoom(pageId, renderVersion) {
+        const pdfPage = activePreviewPdfPage;
+        if (!pdfPage || pageId !== activePreviewPageId || pagePreviewOverlay.hidden) return;
+        if (activeStroke || activeEraser || activeTextTransform) {
+          schedulePreviewQualityRender();
+          return;
+        }
+
+        const baseViewport = pdfPage.getViewport({ scale: activePreviewFitScale });
+        const maxDimensionScale = Math.min(4096 / baseViewport.width, 4096 / baseViewport.height);
+        const outputScale = Math.min(
+          (window.devicePixelRatio || 1) * previewZoom,
+          4,
+          maxDimensionScale
+        );
+        if (outputScale <= activePreviewOutputScale + 0.01) return;
+
+        let renderTask;
+        try {
+          const viewport = pdfPage.getViewport({ scale: activePreviewFitScale * outputScale });
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.ceil(viewport.width);
+          canvas.height = Math.ceil(viewport.height);
+          canvas.style.width = (viewport.width / outputScale) + "px";
+          canvas.style.height = (viewport.height / outputScale) + "px";
+          renderTask = pdfPage.render({ canvasContext: canvas.getContext("2d"), viewport });
+          activePreviewRenderTask = renderTask;
+          await renderTask.promise;
+          if (renderVersion !== previewRenderVersion ||
+              pageId !== activePreviewPageId || pagePreviewOverlay.hidden) return;
+
+          const surface = pagePreviewContent.querySelector(".page-edit-surface");
+          const layerStack = surface && surface.querySelector(".page-edit-layer-stack");
+          const oldCanvas = layerStack && layerStack.querySelector("canvas:not(.page-annotation-layer)");
+          const oldAnnotationLayer = annotationLayer;
+          if (!layerStack || !oldCanvas || !oldAnnotationLayer) return;
+
+          const nextAnnotationLayer = document.createElement("canvas");
+          nextAnnotationLayer.className = "page-annotation-layer";
+          nextAnnotationLayer.width = canvas.width;
+          nextAnnotationLayer.height = canvas.height;
+          layerStack.replaceChild(canvas, oldCanvas);
+          layerStack.replaceChild(nextAnnotationLayer, oldAnnotationLayer);
+          layerStack.style.width = canvas.style.width;
+          layerStack.style.height = canvas.style.height;
+          annotationLayer = nextAnnotationLayer;
+          activePreviewViewport = viewport;
+          activePreviewBounds = {
+            left: viewport.viewBox[0],
+            bottom: viewport.viewBox[1],
+            right: viewport.viewBox[2],
+            top: viewport.viewBox[3]
+          };
+          activePreviewOutputScale = outputScale;
+          annotationLayer.addEventListener("pointerdown", handleAnnotationPointerDown);
+          annotationLayer.addEventListener("pointermove", handleAnnotationPointerMove);
+          annotationLayer.addEventListener("pointerup", finishAnnotationStroke);
+          annotationLayer.addEventListener("pointercancel", finishAnnotationStroke);
+          updateAnnotationToolState();
+          renderInkLayer();
+        } catch (error) {
+          if (error.name !== "RenderingCancelledException" && renderVersion === previewRenderVersion) {
+            annotationFeedback.textContent = "Could not sharpen the page preview.";
+            console.error("Could not sharpen the page preview:", error);
+          }
+        } finally {
+          if (activePreviewRenderTask === renderTask) activePreviewRenderTask = null;
+        }
+      }
+
+      function setPreviewZoom(zoom, anchor, resetScroll) {
+        const nextZoom = Math.max(0.5, Math.min(3, Math.round(zoom * 100) / 100));
+        if (nextZoom === previewZoom) return;
+        previewZoom = nextZoom;
+        updateZoomControls();
+        applyPreviewZoom(anchor, Boolean(resetScroll));
+        if (pagePreviewContent.querySelector(".page-edit-surface")) {
+          schedulePreviewQualityRender();
+        }
+      }
+
+      function updateAnnotationToolState() {
+        annotationToolButtons.forEach(button => {
+          const active = button.dataset.annotationTool === selectedAnnotationTool;
+          button.classList.toggle("is-active", active);
+          button.setAttribute("aria-pressed", String(active));
+        });
+        const isTextTool = selectedAnnotationTool === "text";
+        annotationSizeInput.disabled = selectedAnnotationTool === "view" || isTextTool;
+        annotationColorInput.disabled = selectedAnnotationTool === "view" || isTextTool || selectedAnnotationTool === "erase";
+        annotationSizeOption.hidden = selectedAnnotationTool === "view" || isTextTool;
+        annotationColorOption.hidden = selectedAnnotationTool === "view" || isTextTool || selectedAnnotationTool === "erase";
+        annotationSizeLabel.textContent = selectedAnnotationTool === "text" ? "Text size" :
+          selectedAnnotationTool === "erase" ? "Eraser size" : "Stroke size";
+        if (!annotationLayer) return;
+        annotationLayer.parentElement.parentElement.dataset.annotationTool = selectedAnnotationTool;
+        annotationLayer.style.pointerEvents = selectedAnnotationTool === "view" ? "none" : "auto";
+        annotationLayer.style.cursor = selectedAnnotationTool === "text" ? "text" :
+          selectedAnnotationTool === "erase" ? "cell" :
+            selectedAnnotationTool === "view" ? "default" : "crosshair";
+      }
+
+      function annotationPointFromEvent(event) {
+        const bounds = annotationLayer.getBoundingClientRect();
+        const x = (event.clientX - bounds.left) * activePreviewOutputScale / previewZoom;
+        const y = (event.clientY - bounds.top) * activePreviewOutputScale / previewZoom;
+        const [pdfX, pdfY] = activePreviewViewport.convertToPdfPoint(x, y);
+        return { x: pdfX, y: pdfY };
+      }
+
+      function drawAnnotation(context, annotation) {
+        const scale = activePreviewViewport.scale;
+        context.save();
+        context.fillStyle = annotation.color;
+        context.strokeStyle = annotation.color;
+
+        const points = annotation.points.map(point => {
+          const [x, y] = activePreviewViewport.convertToViewportPoint(point.x, point.y);
+          return { x, y };
+        });
+        if (!points.length) {
+          context.restore();
+          return;
+        }
+        const width = (annotation.type === "highlight" ? annotation.size * 3 : annotation.size) * scale;
+        context.globalAlpha = annotation.type === "highlight" ? 0.32 : 1;
+        context.lineWidth = width;
+        context.lineCap = "round";
+        context.lineJoin = "round";
+        context.beginPath();
+        context.moveTo(points[0].x, points[0].y);
+        for (let index = 1; index < points.length; index++) {
+          context.lineTo(points[index].x, points[index].y);
+        }
+        if (points.length === 1) {
+          context.arc(points[0].x, points[0].y, width / 2, 0, Math.PI * 2);
+          context.fill();
+        } else {
+          context.stroke();
+        }
+        context.restore();
+      }
+
+      function renderAnnotationLayer() {
+        renderInkLayer();
+        renderTextAnnotations();
+      }
+
+      function renderInkLayer() {
+        if (!annotationLayer || !activePreviewViewport) return;
+        const context = annotationLayer.getContext("2d");
+        context.clearRect(0, 0, annotationLayer.width, annotationLayer.height);
+        const page = getActivePreviewPage();
+        if (!page) return;
+        (page.annotations || []).filter(annotation => annotation.type !== "text")
+          .forEach(annotation => drawAnnotation(context, annotation));
+        if (activeStroke) drawAnnotation(context, activeStroke);
+      }
+
+      function positionTextAnnotation(annotation, element) {
+        const bounds = activePreviewBounds;
+        const scale = activePreviewViewport.scale / activePreviewOutputScale;
+        const pageWidth = bounds.right - bounds.left;
+        annotation.boxWidth = Math.min(pageWidth, Math.max(Math.min(90, pageWidth), annotation.boxWidth));
+        annotation.x = Math.max(bounds.left, Math.min(bounds.right - annotation.boxWidth, annotation.x));
+        const minimumHeight = Math.max(34, annotation.size * scale * 1.65);
+        const boxHeight = Math.max(34 / scale, annotation.size * 1.65);
+        const minimumY = bounds.bottom + annotation.size * 0.25;
+        const maximumY = Math.max(minimumY, bounds.top - boxHeight);
+        annotation.y = Math.max(minimumY, Math.min(maximumY, annotation.y));
+        const [x, y] = activePreviewViewport.convertToViewportPoint(annotation.x, annotation.y);
+        element.style.left = (x / activePreviewOutputScale) + "px";
+        element.style.width = Math.max(90, annotation.boxWidth * scale) + "px";
+        element.style.height = minimumHeight + "px";
+        element.style.fontSize = (annotation.size * scale) + "px";
+        element.style.color = annotation.color;
+        const content = element.querySelector(".page-text-content");
+        if (content) element.style.height = Math.max(minimumHeight, content.scrollHeight + 8) + "px";
+        element.style.top = (y / activePreviewOutputScale - element.offsetHeight) + "px";
+      }
+
+      function selectTextAnnotation(annotationId) {
+        selectedTextAnnotationId = annotationId;
+        if (!textLayer) return;
+        textLayer.querySelectorAll(".page-text-annotation").forEach(element => {
+          const selected = Number(element.dataset.annotationId) === annotationId;
+          element.classList.toggle("is-selected", selected);
+          element.title = selected ? "Drag the border to move this text box" : "";
+        });
+      }
+
+      function updateTextStyle(annotationId, property, value) {
+        const page = getActivePreviewPage();
+        const annotation = page && page.annotations.find(item =>
+          item.type === "text" && item.id === annotationId
+        );
+        if (!annotation || annotation[property] === value) return;
+        recordUndo(snapshotPages());
+        annotation[property] = value;
+        renderAnnotationLayer();
+        updateToolbar();
+        annotationFeedback.textContent = "Text formatting updated.";
+      }
+
+      function renderTextAnnotations() {
+        if (!textLayer || !activePreviewViewport) return;
+        textLayer.replaceChildren();
+        const page = getActivePreviewPage();
+        if (!page) return;
+        for (const annotation of page.annotations || []) {
+          if (annotation.type !== "text") continue;
+          const box = document.createElement("div");
+          box.className = "page-text-annotation";
+          box.dataset.annotationId = String(annotation.id);
+          box.classList.toggle("is-selected", annotation.id === selectedTextAnnotationId);
+          box.title = annotation.id === selectedTextAnnotationId
+            ? "Drag the border to move this text box" : "";
+
+          const controls = document.createElement("div");
+          controls.className = "page-text-controls text-format-toolbar";
+          controls.setAttribute("role", "toolbar");
+          controls.setAttribute("aria-label", "Text formatting");
+
+          const colorControl = document.createElement("label");
+          colorControl.className = "text-format-color";
+          colorControl.title = "Text color";
+          colorControl.setAttribute("aria-label", "Text color");
+          const colorGlyph = document.createElement("span");
+          colorGlyph.className = "text-format-color-glyph";
+          colorGlyph.textContent = "A";
+          const colorSwatch = document.createElement("span");
+          colorSwatch.className = "text-format-color-swatch";
+          colorSwatch.style.backgroundColor = annotation.color;
+          const colorInput = document.createElement("input");
+          colorInput.type = "color";
+          colorInput.value = annotation.color;
+          colorInput.setAttribute("aria-label", "Text color");
+          colorInput.addEventListener("change", () =>
+            updateTextStyle(annotation.id, "color", colorInput.value)
+          );
+          colorControl.append(colorGlyph, colorSwatch, colorInput);
+          controls.appendChild(colorControl);
+
+          const addFormatButton = (label, title, className, content, action) => {
+            const button = document.createElement("button");
+            button.className = "text-format-button" + (className ? " " + className : "");
+            button.type = "button";
+            button.setAttribute("aria-label", label);
+            button.title = title;
+            button.innerHTML = content;
+            button.addEventListener("click", action);
+            controls.appendChild(button);
+            return button;
+          };
+          const addSeparator = () => {
+            const separator = document.createElement("span");
+            separator.className = "text-format-separator";
+            separator.setAttribute("aria-hidden", "true");
+            controls.appendChild(separator);
+          };
+
+          addFormatButton(
+            "Increase font size",
+            "Increase font size",
+            "",
+            '<span class="format-size-icon">A<sup>+</sup></span>',
+            () => updateTextStyle(annotation.id, "size", Math.min(72, annotation.size + 2))
+          );
+          addFormatButton(
+            "Decrease font size",
+            "Decrease font size",
+            "",
+            '<span class="format-size-icon">A<sup>−</sup></span>',
+            () => updateTextStyle(annotation.id, "size", Math.max(6, annotation.size - 2))
+          );
+          addSeparator();
+          addFormatButton(
+            "Decrease character spacing",
+            "Decrease character spacing",
+            "",
+            '<span class="format-spacing-icon">AV<sup>−</sup></span>',
+            () => updateTextStyle(annotation.id, "letterSpacing",
+              Math.max(-1.5, Number((Number(annotation.letterSpacing || 0) - 0.25).toFixed(2))))
+          );
+          addFormatButton(
+            "Increase character spacing",
+            "Increase character spacing",
+            "",
+            '<span class="format-spacing-icon">AV<sup>+</sup></span>',
+            () => updateTextStyle(annotation.id, "letterSpacing",
+              Math.min(5, Number((Number(annotation.letterSpacing || 0) + 0.25).toFixed(2))))
+          );
+          addSeparator();
+          const boldButton = addFormatButton(
+            "Bold",
+            "Bold",
+            "text-format-bold",
+            "B",
+            () => updateTextStyle(annotation.id, "bold", !annotation.bold)
+          );
+          boldButton.setAttribute("aria-pressed", String(Boolean(annotation.bold)));
+          const italicButton = addFormatButton(
+            "Italic",
+            "Italic",
+            "text-format-italic",
+            "I",
+            () => updateTextStyle(annotation.id, "italic", !annotation.italic)
+          );
+          italicButton.setAttribute("aria-pressed", String(Boolean(annotation.italic)));
+          addSeparator();
+          addFormatButton(
+            "Delete text box",
+            "Delete text box",
+            "text-format-delete",
+            '<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4.5 6h11m-9.5 0 .6 10h7.8L15 6m-7-2h4l.7 2H7.3L8 4Zm1.5 5v4m3-4v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+            () => deleteTextAnnotation(annotation.id)
+          );
+
+          const content = document.createElement("div");
+          content.className = "page-text-content";
+          content.contentEditable = "true";
+          content.setAttribute("role", "textbox");
+          content.setAttribute("aria-label", "Page text");
+          content.setAttribute("aria-multiline", "true");
+          content.dataset.placeholder = "Start typing here...";
+          content.spellcheck = false;
+          content.textContent = annotation.text;
+          content.style.fontWeight = annotation.bold ? "700" : "400";
+          content.style.fontStyle = annotation.italic ? "italic" : "normal";
+          content.style.letterSpacing = (Number(annotation.letterSpacing) || 0) *
+            (activePreviewViewport.scale / activePreviewOutputScale) + "px";
+          content.addEventListener("focus", () => selectTextAnnotation(annotation.id));
+          content.addEventListener("input", () => {
+            const activePage = getActivePreviewPage();
+            const currentAnnotation = activePage &&
+              activePage.annotations.find(item => item.id === annotation.id);
+            if (currentAnnotation) {
+              currentAnnotation.text = content.innerText.replace(/\r\n/g, "\n");
+              positionTextAnnotation(currentAnnotation, box);
+            }
+          });
+
+          const resizeHandle = document.createElement("button");
+          resizeHandle.className = "page-text-resize-handle";
+          resizeHandle.type = "button";
+          resizeHandle.setAttribute("aria-label", "Resize text");
+          resizeHandle.title = "Drag to resize";
+          resizeHandle.innerHTML = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 9 9 3M5 9h4V5" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+          resizeHandle.addEventListener("pointerdown", event => startTextTransform(event, annotation.id, "resize"));
+          box.addEventListener("pointerdown", event => {
+            if (event.target === box) startTextTransform(event, annotation.id, "move");
+          });
+          box.addEventListener("click", event => {
+            if (event.target === box) content.focus();
+            selectTextAnnotation(annotation.id);
+          });
+          box.append(controls, content, resizeHandle);
+          textLayer.appendChild(box);
+          positionTextAnnotation(annotation, box);
+        }
+      }
+
+      function deleteTextAnnotation(annotationId) {
+        const page = getActivePreviewPage();
+        const index = page && page.annotations.findIndex(annotation =>
+          annotation.type === "text" && annotation.id === annotationId
+        );
+        if (!page || index === -1) return;
+        recordUndo(snapshotPages());
+        page.annotations.splice(index, 1);
+        renderAnnotationLayer();
+        updateToolbar();
+        annotationFeedback.textContent = "Text box deleted. Undo can restore it.";
+      }
+
+      function startTextTransform(event, annotationId, mode) {
+        if (event.button !== 0 || !activePreviewViewport) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const page = getActivePreviewPage();
+        const annotation = page && page.annotations.find(item => item.id === annotationId);
+        if (!annotation) return;
+        selectTextAnnotation(annotationId);
+        activeTextTransform = {
+          annotationId,
+          pointerId: event.pointerId,
+          mode,
+          startPoint: annotationPointFromEvent(event),
+          startClientX: event.clientX,
+          startClientY: event.clientY,
+          startX: annotation.x,
+          startY: annotation.y,
+          startSize: annotation.size,
+          startBoxWidth: annotation.boxWidth,
+          changed: false
+        };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }
+
+      function handleTextTransformMove(event) {
+        if (!activeTextTransform || activeTextTransform.pointerId !== event.pointerId) return;
+        const page = getActivePreviewPage();
+        const annotation = page && page.annotations.find(item => item.id === activeTextTransform.annotationId);
+        const element = textLayer && textLayer.querySelector(
+          '[data-annotation-id="' + activeTextTransform.annotationId + '"]'
+        );
+        if (!annotation || !element) return;
+
+        const transform = activeTextTransform;
+        let nextX = transform.startX;
+        let nextY = transform.startY;
+        let nextSize = transform.startSize;
+        let nextWidth = transform.startBoxWidth;
+        if (transform.mode === "move") {
+          const point = annotationPointFromEvent(event);
+          nextX += point.x - transform.startPoint.x;
+          nextY += point.y - transform.startPoint.y;
+        } else {
+          const scale = activePreviewViewport.scale / activePreviewOutputScale * previewZoom;
+          const delta = ((event.clientX - transform.startClientX) +
+            (event.clientY - transform.startClientY)) / (2 * scale);
+          const text = annotation.text || "";
+          const longestLine = Math.max(1, ...text.split("\n").map(line => line.length));
+          const availableWidth = activePreviewBounds.right - annotation.x;
+          const availableHeight = annotation.y - activePreviewBounds.bottom;
+          const maxSize = Math.max(6, Math.min(72, availableWidth / (longestLine * 0.72), availableHeight / 1.8));
+          nextSize = Math.max(6, Math.min(maxSize, transform.startSize + delta));
+          nextWidth = Math.min(
+            availableWidth,
+            Math.max(transform.startBoxWidth * nextSize / transform.startSize, longestLine * nextSize * 0.72)
+          );
+        }
+        if (!transform.changed &&
+            Math.abs(nextX - transform.startX) < 0.5 &&
+            Math.abs(nextY - transform.startY) < 0.5 &&
+            Math.abs(nextSize - transform.startSize) < 0.1) return;
+        if (!transform.changed) {
+          recordUndo(snapshotPages());
+          transform.changed = true;
+        }
+        annotation.x = nextX;
+        annotation.y = nextY;
+        annotation.size = nextSize;
+        annotation.boxWidth = nextWidth;
+        positionTextAnnotation(annotation, element);
+      }
+
+      function finishTextTransform(event) {
+        if (!activeTextTransform || activeTextTransform.pointerId !== event.pointerId) return;
+        const changed = activeTextTransform.changed;
+        const mode = activeTextTransform.mode;
+        activeTextTransform = null;
+        if (!changed) return;
+        updateToolbar();
+        annotationFeedback.textContent = mode === "move" ? "Text moved." : "Text resized.";
+      }
+
+      function saveAnnotation(annotation) {
+        const page = getActivePreviewPage();
+        if (!page) return;
+        recordUndo(snapshotPages());
+        if (!page.annotations) page.annotations = [];
+        page.annotations.push(annotation);
+        renderAnnotationLayer();
+        updateToolbar();
+        annotationFeedback.textContent = "Edit added. It will be included in the merged PDF.";
+      }
+
+      function distanceToSegment(point, start, end) {
+        const dx = end.x - start.x;
+        const dy = end.y - start.y;
+        const lengthSquared = dx * dx + dy * dy;
+        if (lengthSquared === 0) return Math.hypot(point.x - start.x, point.y - start.y);
+        const projection = Math.max(0, Math.min(1,
+          ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared
+        ));
+        return Math.hypot(point.x - (start.x + projection * dx), point.y - (start.y + projection * dy));
+      }
+
+      function eraseAnnotationsAt(point) {
+        const page = getActivePreviewPage();
+        if (!page) return false;
+        const scale = activePreviewViewport.scale / activePreviewOutputScale;
+        const eraseRadius = Number(annotationSizeInput.value) / (2 * scale);
+        const hit = annotation => {
+          if (annotation.type === "text" || !annotation.points || !annotation.points.length) return false;
+          const strokeRadius = (annotation.type === "highlight" ? annotation.size * 3 : annotation.size) / 2;
+          const threshold = eraseRadius + strokeRadius;
+          if (annotation.points.length === 1) {
+            return Math.hypot(point.x - annotation.points[0].x, point.y - annotation.points[0].y) <= threshold;
+          }
+          for (let index = 1; index < annotation.points.length; index++) {
+            if (distanceToSegment(point, annotation.points[index - 1], annotation.points[index]) <= threshold) return true;
+          }
+          return false;
+        };
+        const remaining = page.annotations.filter(annotation => !hit(annotation));
+        if (remaining.length === page.annotations.length) return false;
+        if (!activeEraser.changed) {
+          recordUndo(snapshotPages());
+          activeEraser.changed = true;
+        }
+        page.annotations.splice(0, page.annotations.length, ...remaining);
+        renderAnnotationLayer();
+        return true;
+      }
+
+      function handleAnnotationPointerDown(event) {
+        if (event.button !== 0 || selectedAnnotationTool === "view" || !activePreviewViewport) return;
+        event.preventDefault();
+        const point = annotationPointFromEvent(event);
+        const color = annotationColorInput.value;
+        const size = Number(annotationSizeInput.value);
+        if (selectedAnnotationTool === "erase") {
+          activeEraser = { pointerId: event.pointerId, changed: false };
+          annotationLayer.setPointerCapture(event.pointerId);
+          eraseAnnotationsAt(point);
+          return;
+        }
+        if (selectedAnnotationTool === "text") {
+          const annotation = {
+            id: nextAnnotationId++,
+            type: "text",
+            text: "",
+            x: point.x,
+            y: point.y,
+            color,
+            size,
+            bold: false,
+            italic: false,
+            letterSpacing: 0,
+            boxWidth: Math.min(180, activePreviewBounds.right - point.x)
+          };
+          selectedTextAnnotationId = annotation.id;
+          saveAnnotation(annotation);
+          const editor = textLayer.querySelector(
+            '[data-annotation-id="' + annotation.id + '"] .page-text-content'
+          );
+          if (editor) editor.focus();
+          annotationFeedback.textContent = "Type in the box. Drag its border to move it or its corner to resize.";
+          return;
+        }
+        activeStroke = {
+          type: selectedAnnotationTool,
+          color,
+          size,
+          points: [point],
+          pointerId: event.pointerId
+        };
+        annotationLayer.setPointerCapture(event.pointerId);
+        renderAnnotationLayer();
+      }
+
+      function handleAnnotationPointerMove(event) {
+        if (activeEraser && activeEraser.pointerId === event.pointerId) {
+          eraseAnnotationsAt(annotationPointFromEvent(event));
+          return;
+        }
+        if (!activeStroke || activeStroke.pointerId !== event.pointerId) return;
+        const point = annotationPointFromEvent(event);
+        const lastPoint = activeStroke.points[activeStroke.points.length - 1];
+        if (Math.hypot(point.x - lastPoint.x, point.y - lastPoint.y) < 0.5) return;
+        activeStroke.points.push(point);
+        renderAnnotationLayer();
+      }
+
+      function finishAnnotationStroke(event) {
+        if (activeEraser && activeEraser.pointerId === event.pointerId) {
+          const changed = activeEraser.changed;
+          activeEraser = null;
+          if (changed) {
+            updateToolbar();
+            annotationFeedback.textContent = "Marks erased. Undo can restore them.";
+          }
+          return;
+        }
+        if (!activeStroke || activeStroke.pointerId !== event.pointerId) return;
+        const annotation = {
+          type: activeStroke.type,
+          color: activeStroke.color,
+          size: activeStroke.size,
+          points: activeStroke.points
+        };
+        activeStroke = null;
+        saveAnnotation(annotation);
+      }
+
+      function updateToolbar() {
+        const count = pages.length;
+        pageCount.innerHTML = "<strong>" + count + "</strong> " + (count === 1 ? "page" : "pages");
+        emptyState.hidden = count > 0;
+        clearButton.disabled = count === 0 || isLoading;
+        mergeButton.disabled = count === 0 || isLoading;
+        addFilesButton.disabled = isLoading;
+        chooseFilesButton.disabled = isLoading;
+        undoButton.disabled = undoStack.length === 0 || isLoading;
+        redoButton.disabled = redoStack.length === 0 || isLoading;
+        previewUndoButton.disabled = undoStack.length === 0 || isLoading;
+        previewRedoButton.disabled = redoStack.length === 0 || isLoading;
+      }
+
+      function recordUndo(snapshot) {
+        undoStack.push(snapshot);
+        if (undoStack.length > historyLimit) undoStack.shift();
+        redoStack.length = 0;
+      }
+
+      function snapshotPages() {
+        return pages.map(page => ({
+          ...page,
+          annotations: (page.annotations || []).map(annotation => ({
+            ...annotation,
+            points: annotation.points ? annotation.points.map(point => ({ ...point })) : undefined
+          }))
+        }));
+      }
+
+      function restoreHistory(source, destination, action) {
+        if (isLoading || source.length === 0) return;
+        destination.push(snapshotPages());
+        if (destination.length > historyLimit) destination.shift();
+        const snapshot = source.pop();
+        pages.splice(0, pages.length, ...snapshot);
+        pageGrid.replaceChildren();
+        pages.forEach(createPageCard);
+        if (activePreviewPageId !== null) {
+          if (getActivePreviewPage()) {
+            renderAnnotationLayer();
+            updatePreviewNavigation();
+          }
+          else closePagePreview();
+        }
+        updateToolbar();
+        setStatus(action + " complete.", "");
+        annotationFeedback.textContent = action + " complete.";
+      }
+
+      function randomColor() {
+        const hue = nextHue % 360;
+        nextHue += 137.508;
+        return "hsl(" + hue.toFixed(1) + " 72% 55%)";
+      }
+
+      function createPageCard(page) {
+        const card = document.createElement("article");
+        card.className = "page-card";
+        card.draggable = true;
+        card.dataset.pageId = String(page.id);
+        card.style.setProperty("--page-color", page.color);
+        card.setAttribute("aria-label", page.fileName + ", page " + (page.pageIndex + 1) + ". Drag to reorder or double-click to preview.");
+        card.addEventListener("dblclick", event => {
+          if (event.target.closest("button") || isLoading) return;
+          showPagePreview(page);
+        });
+
+        const remove = document.createElement("button");
+        remove.className = "page-remove";
+        remove.type = "button";
+        remove.setAttribute("aria-label", "Remove page " + (page.pageIndex + 1) + " from " + page.fileName);
+        remove.title = "Remove page";
+        remove.innerHTML = '<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m6 6 8 8m0-8-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+        remove.addEventListener("click", () => {
+          if (isLoading) return;
+          const index = pages.findIndex(item => item.id === page.id);
+          if (index !== -1) {
+            recordUndo(snapshotPages());
+            pages.splice(index, 1);
+          }
+          card.remove();
+          updateToolbar();
+          setStatus(pages.length ? "Page removed." : "All pages removed. Add PDFs to start again.", "");
+        });
+
+        const preview = document.createElement("div");
+        preview.className = "page-preview";
+        const loading = document.createElement("span");
+        loading.className = "page-loading";
+        loading.textContent = "Loading preview…";
+        preview.appendChild(loading);
+
+        const info = document.createElement("div");
+        info.className = "page-info";
+        const title = document.createElement("div");
+        title.className = "page-title";
+        const pageLabel = document.createElement("span");
+        pageLabel.textContent = "Page " + (page.pageIndex + 1);
+        title.appendChild(pageLabel);
+        const source = document.createElement("div");
+        source.className = "page-source";
+        source.textContent = page.fileName;
+        source.title = page.fileName;
+        info.append(title, source);
+        card.append(remove, preview, info);
+        card.addEventListener("dragstart", event => {
+          if (isLoading) {
+            event.preventDefault();
+            return;
+          }
+          dragPageId = page.id;
+          card.classList.add("dragging");
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", String(page.id));
+        });
+        card.addEventListener("dragend", () => {
+          card.classList.remove("dragging");
+          pageGrid.querySelectorAll(".drag-before, .drag-after").forEach(element => {
+            element.classList.remove("drag-before", "drag-after");
+          });
+          dragPageId = null;
+        });
+        card.addEventListener("dragover", event => {
+          event.preventDefault();
+          if (dragPageId === null || dragPageId === page.id) return;
+          const rect = card.getBoundingClientRect();
+          const after = event.clientX > rect.left + rect.width / 2;
+          card.classList.toggle("drag-after", after);
+          card.classList.toggle("drag-before", !after);
+        });
+        card.addEventListener("dragleave", () => card.classList.remove("drag-before", "drag-after"));
+        card.addEventListener("drop", event => {
+          event.preventDefault();
+          const movingId = Number(event.dataTransfer.getData("text/plain")) || dragPageId;
+          if (movingId === null || movingId === page.id) return;
+          const movingCard = pageGrid.querySelector('[data-page-id="' + movingId + '"]');
+          if (!movingCard) return;
+          const rect = card.getBoundingClientRect();
+          const after = event.clientX > rect.left + rect.width / 2;
+          pageGrid.insertBefore(movingCard, after ? card.nextSibling : card);
+          syncPageOrder();
+        });
+
+        pageGrid.appendChild(card);
+        renderPreview(page, preview, loading);
+      }
+
+      async function renderPreview(page, preview, loading) {
+        if (!window.pdfjsLib) {
+          loading.textContent = "Preview unavailable";
+          return;
+        }
+        try {
+          const pdf = await pdfjsLib.getDocument({ data: page.bytes.slice() }).promise;
+          const pdfPage = await pdf.getPage(page.pageIndex + 1);
+          const baseViewport = pdfPage.getViewport({ scale: 1 });
+          const scale = Math.min(1.25, 210 / baseViewport.width, 290 / baseViewport.height);
+          const viewport = pdfPage.getViewport({ scale });
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.ceil(viewport.width);
+          canvas.height = Math.ceil(viewport.height);
+          await pdfPage.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+          if (loading.isConnected) loading.remove();
+          preview.appendChild(canvas);
+          pdf.destroy();
+        } catch (error) {
+          loading.textContent = "Preview unavailable";
+          console.error("Could not render PDF page preview:", error);
+        }
+      }
+
+      function syncPageOrder() {
+        const order = Array.from(pageGrid.children).map(card => Number(card.dataset.pageId));
+        const ordered = order.map(id => pages.find(page => page.id === id)).filter(Boolean);
+        if (ordered.length === pages.length && ordered.some((page, index) => page !== pages[index])) {
+          recordUndo(snapshotPages());
+        }
+        pages.splice(0, pages.length, ...ordered);
+        updateToolbar();
+        if (activePreviewPageId !== null) updatePreviewNavigation();
+      }
+
+      async function addFiles(fileList) {
+        if (isLoading) {
+          setStatus("Please wait for the current PDF operation to finish.", "");
+          return;
+        }
+        const files = Array.from(fileList).filter(file =>
+          file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")
+        );
+        if (!files.length) {
+          setStatus("Choose a PDF file to add.", "error");
+          return;
+        }
+        if (!window.PDFLib) {
+          setStatus("The PDF library could not load. Check your internet connection and reload the page.", "error");
+          return;
+        }
+
+        const previousPages = snapshotPages();
+        isLoading = true;
+        updateToolbar();
+        let added = 0;
+        const errors = [];
+        for (const file of files) {
+          try {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const pdf = await PDFLib.PDFDocument.load(bytes);
+            if (pdf.getPageCount() === 0) throw new Error("This PDF has no pages.");
+            const color = randomColor();
+            const documentId = nextDocumentId++;
+            for (let pageIndex = 0; pageIndex < pdf.getPageCount(); pageIndex++) {
+              const page = { id: nextPageId++, documentId, fileName: file.name, pageIndex, bytes, color, annotations: [] };
+              pages.push(page);
+              createPageCard(page);
+              added++;
+            }
+          } catch (error) {
+            errors.push(file.name + ": " + (error.message || "could not be read"));
+            console.error("Could not load PDF:", file.name, error);
+          }
+        }
+        if (added > 0) recordUndo(previousPages);
+        isLoading = false;
+        updateToolbar();
+        if (errors.length) setStatus((added ? "Added " + added + " pages. " : "") + errors.join(" "), "error");
+        else setStatus("Added " + added + " " + (added === 1 ? "page" : "pages") + " from " + files.length + " " + (files.length === 1 ? "PDF." : "PDFs."), "success");
+        fileInput.value = "";
+      }
+
+      addFilesButton.addEventListener("click", () => fileInput.click());
+      chooseFilesButton.addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", () => addFiles(fileInput.files));
+
+      undoButton.addEventListener("click", () => restoreHistory(undoStack, redoStack, "Undo"));
+      redoButton.addEventListener("click", () => restoreHistory(redoStack, undoStack, "Redo"));
+      previewUndoButton.addEventListener("click", () => restoreHistory(undoStack, redoStack, "Undo"));
+      previewRedoButton.addEventListener("click", () => restoreHistory(redoStack, undoStack, "Redo"));
+      function zoomAtPreviewCenter(zoom, resetScroll) {
+        const bounds = pagePreviewContent.getBoundingClientRect();
+        const anchor = getZoomAnchor(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+        setPreviewZoom(zoom, anchor, resetScroll);
+      }
+
+      previewZoomOutButton.addEventListener("click", () => zoomAtPreviewCenter(previewZoom - 0.25, false));
+      previewZoomInButton.addEventListener("click", () => zoomAtPreviewCenter(previewZoom + 0.25, false));
+      previewZoomFitButton.addEventListener("click", () => setPreviewZoom(1, null, true));
+      pagePreviewContent.addEventListener("wheel", event => {
+        if (!(event.ctrlKey || event.metaKey) || pagePreviewOverlay.hidden) return;
+        event.preventDefault();
+        const anchor = getZoomAnchor(event.clientX, event.clientY);
+        setPreviewZoom(previewZoom * Math.exp(-event.deltaY * 0.0015), anchor, false);
+      }, { passive: false });
+      pagePreviewContent.addEventListener("pointerdown", event => {
+        if (selectedAnnotationTool !== "view" || !(event.target instanceof Element)) return;
+        if (!event.target.closest(".page-text-annotation")) selectTextAnnotation(null);
+      });
+
+      clearButton.addEventListener("click", () => {
+        if (isLoading || pages.length === 0) return;
+        recordUndo(snapshotPages());
+        pages.splice(0, pages.length);
+        pageGrid.replaceChildren();
+        updateToolbar();
+        setStatus("All pages removed.", "");
+      });
+
+      document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && !pagePreviewOverlay.hidden) {
+          closePagePreview();
+          return;
+        }
+        const target = event.target;
+        if (target instanceof HTMLElement &&
+            (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+        if (!pagePreviewOverlay.hidden && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          if (event.key === "ArrowLeft") {
+            event.preventDefault();
+            navigatePreviewPage(-1);
+            return;
+          }
+          if (event.key === "ArrowRight") {
+            event.preventDefault();
+            navigatePreviewPage(1);
+            return;
+          }
+        }
+        const modifier = event.ctrlKey || event.metaKey;
+        if (!modifier || event.altKey) return;
+        const key = event.key.toLowerCase();
+        if (key === "z" && event.shiftKey) {
+          event.preventDefault();
+          restoreHistory(redoStack, undoStack, "Redo");
+        } else if (key === "z") {
+          event.preventDefault();
+          restoreHistory(undoStack, redoStack, "Undo");
+        } else if (key === "y") {
+          event.preventDefault();
+          restoreHistory(redoStack, undoStack, "Redo");
+        }
+      });
+
+      function pdfColorFromHex(hex) {
+        const value = Number.parseInt(hex.slice(1), 16);
+        return PDFLib.rgb(
+          ((value >> 16) & 255) / 255,
+          ((value >> 8) & 255) / 255,
+          (value & 255) / 255
+        );
+      }
+
+      function annotationFontName(annotation) {
+        if (annotation.bold && annotation.italic) return "HelveticaBoldOblique";
+        if (annotation.bold) return "HelveticaBold";
+        if (annotation.italic) return "HelveticaOblique";
+        return "Helvetica";
+      }
+
+      function applyAnnotations(pdfPage, annotations, fonts) {
+        for (const annotation of annotations) {
+          const color = pdfColorFromHex(annotation.color);
+          if (annotation.type === "text") {
+            if (!annotation.text.trim()) continue;
+            pdfPage.drawText(annotation.text, {
+              x: annotation.x,
+              y: annotation.y,
+              size: annotation.size,
+              maxWidth: annotation.boxWidth,
+              characterSpacing: Number(annotation.letterSpacing) || 0,
+              color,
+              font: fonts[annotationFontName(annotation)]
+            });
+            continue;
+          }
+
+          const thickness = annotation.type === "highlight" ? annotation.size * 3 : annotation.size;
+          const opacity = annotation.type === "highlight" ? 0.32 : 1;
+          if (annotation.points.length === 1) {
+            const point = annotation.points[0];
+            pdfPage.drawCircle({ x: point.x, y: point.y, size: thickness, color, opacity });
+            continue;
+          }
+          for (let index = 1; index < annotation.points.length; index++) {
+            pdfPage.drawLine({
+              start: annotation.points[index - 1],
+              end: annotation.points[index],
+              thickness,
+              color,
+              opacity
+            });
+          }
+        }
+      }
+
+      mergeButton.addEventListener("click", async () => {
+        if (!window.PDFLib || !pages.length) return;
+        isLoading = true;
+        updateToolbar();
+        setStatus("Combining pages…", "");
+        try {
+          const mergedPdf = await PDFLib.PDFDocument.create();
+          const fontNames = new Set();
+          for (const page of pages) {
+            for (const annotation of page.annotations || []) {
+              if (annotation.type === "text") fontNames.add(annotationFontName(annotation));
+            }
+          }
+          const annotationFonts = {};
+          for (const fontName of fontNames) {
+            annotationFonts[fontName] = await mergedPdf.embedFont(PDFLib.StandardFonts[fontName]);
+          }
+          const sourceDocuments = new Map();
+          for (const page of pages) {
+            let source = sourceDocuments.get(page.documentId);
+            if (!source) {
+              source = await PDFLib.PDFDocument.load(page.bytes);
+              sourceDocuments.set(page.documentId, source);
+            }
+            const [copiedPage] = await mergedPdf.copyPages(source, [page.pageIndex]);
+            applyAnnotations(copiedPage, page.annotations || [], annotationFonts);
+            mergedPdf.addPage(copiedPage);
+          }
+          const output = await mergedPdf.save();
+          const url = URL.createObjectURL(new Blob([output], { type: "application/pdf" }));
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = "merged.pdf";
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          setStatus("Your merged PDF is ready and has been downloaded.", "success");
+        } catch (error) {
+          console.error("Could not merge PDF pages:", error);
+          setStatus("Could not create the merged PDF: " + (error.message || "unknown error"), "error");
+        } finally {
+          isLoading = false;
+          updateToolbar();
+        }
+      });
+
+      ["dragenter", "dragover"].forEach(type => dropZone.addEventListener(type, event => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        dropZone.classList.add("drag-files");
+      }));
+      ["dragleave", "drop"].forEach(type => dropZone.addEventListener(type, event => {
+        if (type === "drop" || !dropZone.contains(event.relatedTarget)) dropZone.classList.remove("drag-files");
+      }));
+      dropZone.addEventListener("drop", event => {
+        const files = event.dataTransfer.files;
+        if (files.length) addFiles(files);
+      });
+
+      previousPageButton.addEventListener("click", () => navigatePreviewPage(-1));
+      nextPageButton.addEventListener("click", () => navigatePreviewPage(1));
+      document.addEventListener("pointermove", handleTextTransformMove);
+      document.addEventListener("pointerup", finishTextTransform);
+      document.addEventListener("pointercancel", finishTextTransform);
+      annotationToolButtons.forEach(button => {
+        button.addEventListener("click", () => {
+          const nextTool = button.dataset.annotationTool;
+          if (nextTool !== "text") selectTextAnnotation(null);
+          if (nextTool === "view") {
+            const endedErase = Boolean(activeEraser && activeEraser.changed);
+            activeStroke = null;
+            activeEraser = null;
+            if (annotationLayer) renderAnnotationLayer();
+            if (endedErase) updateToolbar();
+          }
+          selectedAnnotationTool = nextTool;
+          if (selectedAnnotationTool !== "view") {
+            annotationSizeInput.value = String(annotationSizes[selectedAnnotationTool]);
+            annotationSizeValue.value = annotationSizeInput.value;
+            if (annotationColors[selectedAnnotationTool]) {
+              annotationColorInput.value = annotationColors[selectedAnnotationTool];
+            }
+          }
+          updateAnnotationToolState();
+          if (selectedAnnotationTool === "text") {
+            annotationFeedback.textContent = "Click the page to add a text box. Type, move, or resize it.";
+          } else if (selectedAnnotationTool === "draw") {
+            annotationFeedback.textContent = "Drag across the page to draw.";
+          } else if (selectedAnnotationTool === "highlight") {
+            annotationFeedback.textContent = "Drag across the page to highlight.";
+          } else if (selectedAnnotationTool === "erase") {
+            annotationFeedback.textContent = "Drag over a drawing or highlight to remove the whole mark.";
+          } else {
+            annotationFeedback.textContent = "View mode is active. Drawing and highlighting are disabled.";
+          }
+        });
+      });
+      annotationSizeInput.addEventListener("input", () => {
+        annotationSizeValue.value = annotationSizeInput.value;
+        if (selectedAnnotationTool !== "view") {
+          annotationSizes[selectedAnnotationTool] = Number(annotationSizeInput.value);
+        }
+      });
+      annotationColorInput.addEventListener("input", () => {
+        if (selectedAnnotationTool !== "view") {
+          annotationColors[selectedAnnotationTool] = annotationColorInput.value;
+        }
+      });
+      pagePreviewClose.addEventListener("click", closePagePreview);
+      pagePreviewOverlay.addEventListener("click", event => {
+        if (event.target === pagePreviewOverlay) closePagePreview();
+      });
+
+      updateToolbar();
+    })();
