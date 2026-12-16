@@ -12,6 +12,7 @@
       const clearButton = document.getElementById("clear-pages");
       const saveButton = document.getElementById("save-pdf");
       const downloadButton = document.getElementById("download-pdf");
+      const printButton = document.getElementById("print-pdf");
       const dropZone = document.getElementById("drop-zone");
       const status = document.getElementById("status");
       const pagePreviewOverlay = document.getElementById("page-preview-overlay");
@@ -42,6 +43,7 @@
       const thumbnailDocuments = new Map();
       const sourceFileHandles = new Map();
       const thumbnailJobs = new WeakMap();
+      const thumbnailViewports = new WeakMap();
       const historyLimit = 100;
       const thumbnailDocumentLimit = 3;
       const maxConcurrentThumbnailRenders = 2;
@@ -441,14 +443,15 @@
         return { x: pdfX, y: pdfY };
       }
 
-      function drawAnnotation(context, annotation) {
-        const scale = activePreviewViewport.scale;
+      function drawAnnotation(context, annotation, viewport) {
+        const targetViewport = viewport || activePreviewViewport;
+        const scale = targetViewport.scale;
         context.save();
         context.fillStyle = annotation.color;
         context.strokeStyle = annotation.color;
 
         const points = annotation.points.map(point => {
-          const [x, y] = activePreviewViewport.convertToViewportPoint(point.x, point.y);
+          const [x, y] = targetViewport.convertToViewportPoint(point.x, point.y);
           return { x, y };
         });
         if (!points.length) {
@@ -472,6 +475,82 @@
           context.stroke();
         }
         context.restore();
+      }
+
+      function drawThumbnailText(context, annotation, viewport) {
+        const fontFamily = annotation.fontFamily === "TimesRoman"
+          ? '"Times New Roman", Times, serif'
+          : annotation.fontFamily === "Courier" ? '"Courier New", Courier, monospace' : "Arial, Helvetica, sans-serif";
+        const fontSize = annotation.size * viewport.scale;
+        const maxWidth = Math.max(1, annotation.boxWidth * viewport.scale);
+        const [x, top] = viewport.convertToViewportPoint(annotation.x, annotation.y);
+        const lineHeight = fontSize * 1.25;
+        context.save();
+        context.fillStyle = annotation.color;
+        context.font = [
+          annotation.italic ? "italic" : "",
+          annotation.bold ? "bold" : "",
+          fontSize + "px",
+          fontFamily
+        ].filter(Boolean).join(" ");
+        context.textBaseline = "alphabetic";
+        const lines = [];
+        for (const paragraph of annotation.text.split(/\r?\n/)) {
+          let line = "";
+          const tokens = paragraph.match(/\s+|[^\s]+/g) || [];
+          for (const token of tokens) {
+            const candidate = line + token;
+            if (line && context.measureText(candidate).width > maxWidth) {
+              lines.push(line.trimEnd());
+              line = token.trimStart();
+            } else {
+              line = candidate;
+            }
+            if (context.measureText(line).width > maxWidth) {
+              let segment = "";
+              for (const character of line) {
+                if (segment && context.measureText(segment + character).width > maxWidth) {
+                  lines.push(segment);
+                  segment = character;
+                } else {
+                  segment += character;
+                }
+              }
+              line = segment;
+            }
+          }
+          lines.push(line);
+        }
+        lines.forEach((line, index) => {
+          const baseline = top + fontSize * 0.9 + index * lineHeight;
+          context.fillText(line, x, baseline);
+          const lineWidth = Math.min(maxWidth, context.measureText(line).width);
+          const decorationThickness = Math.max(0.5, fontSize / 18);
+          if (annotation.underline) {
+            context.fillRect(x, baseline + fontSize * 0.12, lineWidth, decorationThickness);
+          }
+          if (annotation.strikethrough) {
+            context.fillRect(x, baseline - fontSize * 0.3, lineWidth, decorationThickness);
+          }
+        });
+        context.restore();
+      }
+
+      function renderPageAnnotations(context, page, viewport) {
+        context.clearRect(0, 0, context.canvas.width, context.canvas.height);
+        (page.annotations || []).forEach(annotation => {
+          if (annotation.type === "text") drawThumbnailText(context, annotation, viewport);
+          else drawAnnotation(context, annotation, viewport);
+        });
+      }
+
+      function refreshPageThumbnail(page) {
+        const card = pageGrid.querySelector('[data-page-id="' + page.id + '"]');
+        const canvas = card && card.querySelector(".page-thumbnail-annotations");
+        const viewport = canvas && thumbnailViewports.get(canvas);
+        if (canvas && viewport) {
+          renderPageAnnotations(canvas.getContext("2d"), page, viewport);
+        }
       }
 
       function renderAnnotationLayer() {
@@ -557,6 +636,7 @@
         recordUndo(snapshotPages());
         annotation[property] = value;
         renderAnnotationLayer();
+        refreshPageThumbnail(page);
         updateToolbar();
         annotationFeedback.textContent = "Text formatting updated.";
       }
@@ -729,6 +809,7 @@
             if (currentAnnotation) {
               currentAnnotation.text = content.innerText.replace(/\r\n/g, "\n");
               positionTextAnnotation(currentAnnotation, box);
+              refreshPageThumbnail(activePage);
             }
           });
 
@@ -760,6 +841,7 @@
         recordUndo(snapshotPages());
         page.annotations.splice(index, 1);
         renderAnnotationLayer();
+        refreshPageThumbnail(page);
         updateToolbar();
         annotationFeedback.textContent = "Text box deleted. Undo can restore it.";
       }
@@ -835,6 +917,8 @@
         const mode = activeTextTransform.mode;
         activeTextTransform = null;
         if (!changed) return;
+        const page = getActivePreviewPage();
+        if (page) refreshPageThumbnail(page);
         updateToolbar();
         annotationFeedback.textContent = mode === "move" ? "Text moved." : "Text box resized.";
       }
@@ -846,6 +930,7 @@
         if (!page.annotations) page.annotations = [];
         page.annotations.push(annotation);
         renderAnnotationLayer();
+        refreshPageThumbnail(page);
         updateToolbar();
         annotationFeedback.textContent = "Edit added. It will be included in the merged PDF.";
       }
@@ -886,6 +971,7 @@
         }
         page.annotations.splice(0, page.annotations.length, ...remaining);
         renderAnnotationLayer();
+        refreshPageThumbnail(page);
         return true;
       }
 
@@ -983,6 +1069,7 @@
           ? "Save is unavailable when pages from multiple PDFs are included. Use Download to export them."
           : "Save the edits to the single source PDF when supported.";
         downloadButton.disabled = count === 0 || isLoading;
+        printButton.disabled = count === 0 || isLoading;
         addFilesButton.disabled = isLoading;
         chooseFilesButton.disabled = isLoading;
         undoButton.disabled = undoStack.length === 0 || isLoading;
@@ -1212,8 +1299,14 @@
           canvas.height = Math.ceil(viewport.height);
           await pdfPage.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
           if (!loading.isConnected) return;
+          const annotationCanvas = document.createElement("canvas");
+          annotationCanvas.className = "page-thumbnail-annotations";
+          annotationCanvas.width = canvas.width;
+          annotationCanvas.height = canvas.height;
+          thumbnailViewports.set(annotationCanvas, viewport);
+          renderPageAnnotations(annotationCanvas.getContext("2d"), page, viewport);
           loading.remove();
-          preview.appendChild(canvas);
+          preview.append(canvas, annotationCanvas);
         } catch (error) {
           if (loading.isConnected) {
             loading.textContent = "Preview unavailable";
@@ -2117,7 +2210,7 @@
         });
       }
 
-      async function exportPdf(saveToSource) {
+      async function exportPdf(saveToSource, printWindow) {
         const sourceCount = new Set(pages.map(page => page.documentId)).size;
         if (!window.PDFLib || !pages.length || (saveToSource && sourceCount !== 1)) return;
         isLoading = true;
@@ -2231,6 +2324,21 @@
                 : "Your merged PDF has been saved.",
               "success"
             );
+          } else if (printWindow) {
+            if (printWindow.closed) throw new Error("The print window was closed.");
+            const url = URL.createObjectURL(new Blob([output], { type: "application/pdf" }));
+            printWindow.addEventListener("load", () => {
+              try {
+                printWindow.focus();
+                printWindow.print();
+              } catch (error) {
+                console.error("Could not open the print dialog:", error);
+                setStatus("The edited PDF is open, but the print dialog could not be opened.", "error");
+              }
+            }, { once: true });
+            printWindow.location.href = url;
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+            setStatus("Opening the print dialog…", "success");
           } else {
             const url = URL.createObjectURL(new Blob([output], { type: "application/pdf" }));
             const link = document.createElement("a");
@@ -2248,8 +2356,14 @@
             );
           }
         } catch (error) {
-          console.error("Could not create or save the merged PDF:", error);
-          setStatus("Could not save the merged PDF: " + (error.message || "unknown error"), "error");
+          if (printWindow && !printWindow.closed) printWindow.close();
+          console.error("Could not create, save, or print the merged PDF:", error);
+          setStatus(
+            printWindow
+              ? "Could not prepare the PDF for printing: " + (error.message || "unknown error")
+              : "Could not save the merged PDF: " + (error.message || "unknown error"),
+            "error"
+          );
         } finally {
           isLoading = false;
           updateToolbar();
@@ -2258,6 +2372,14 @@
 
       saveButton.addEventListener("click", () => exportPdf(true));
       downloadButton.addEventListener("click", () => exportPdf(false));
+      printButton.addEventListener("click", () => {
+        const printWindow = window.open("about:blank", "_blank");
+        if (!printWindow) {
+          setStatus("The print window was blocked. Allow pop-ups for this page and try again.", "error");
+          return;
+        }
+        exportPdf(false, printWindow);
+      });
 
       ["dragenter", "dragover"].forEach(type => dropZone.addEventListener(type, event => {
         if (!event.dataTransfer.types.includes("Files")) return;

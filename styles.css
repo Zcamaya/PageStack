@@ -64,8 +64,9 @@
     .page-card.dragging { opacity: .4; }
     .page-card.drag-before { box-shadow: -5px 0 0 var(--accent); }
     .page-card.drag-after { box-shadow: 5px 0 0 var(--accent); }
-    .page-preview { width: 100%; aspect-ratio: 0.72; display: grid; place-items: center; overflow: hidden; background: #f0f1f3; border-radius: 4px; }
+    .page-preview { position: relative; width: 100%; aspect-ratio: 0.72; display: grid; place-items: center; overflow: hidden; background: #f0f1f3; border-radius: 4px; }
     .page-preview canvas { display: block; max-width: 100%; max-height: 100%; object-fit: contain; background: white; box-shadow: 0 1px 5px rgb(0 0 0 / 12%); }
+    .page-preview .page-thumbnail-annotations { position: absolute; z-index: 1; inset: 0; width: auto; height: auto; margin: auto; background: transparent; box-shadow: none; pointer-events: none; }
     .page-loading { color: #999eaa; font-size: 11px; }
     .page-info { min-width: 0; padding: 9px 2px 0; }
     .page-title { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: #3a3e48; font-size: 12px; font-weight: 700; }

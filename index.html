@@ -57,6 +57,10 @@
               <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3v9m0 0 3-3m-3 3L7 9m-3 5v2.5c0 .8.7 1.5 1.5 1.5h9c.8 0 1.5-.7 1.5-1.5V14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
               Download
             </button>
+            <button class="btn" id="print-pdf" type="button" title="Print the edited PDF." disabled>
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M6 7V3.5h8V7m-8 8H4.5A1.5 1.5 0 0 1 3 13.5v-4A1.5 1.5 0 0 1 4.5 8h11A1.5 1.5 0 0 1 17 9.5v4a1.5 1.5 0 0 1-1.5 1.5H14m-8-3h8v6H6v-6Zm8-2.5h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Print
+            </button>
           </div>
         </div>
         <div class="drop-zone" id="drop-zone">
@@ -88,7 +92,7 @@
           <li>Select <strong>Add PDFs</strong> or drag PDF files into the workspace. Thumbnails load as you scroll.</li>
           <li>Drag page cards to reorder them. Use a page’s remove button to exclude it from the result.</li>
           <li>Double-click a page to open the preview. Use Text, Draw, Highlight, or Eraser to annotate it.</li>
-          <li>Select <strong>Save</strong> to update a single source PDF where supported, or <strong>Download</strong> to export the edited pages.</li>
+          <li>Select <strong>Save</strong> to update a single source PDF where supported, <strong>Download</strong> to export the edited pages, or <strong>Print</strong> to open the browser print dialog.</li>
         </ol>
 
         <h3>Frequently asked questions</h3>
@@ -107,7 +111,7 @@
           </details>
           <details>
             <summary>How do I save the edited PDF?</summary>
-            <p><strong>Save</strong> is available when pages from one PDF are included. If that PDF was opened with the browser file picker, it can be overwritten after confirmation. With multiple PDFs, Save is disabled; choose <strong>Download</strong> to export a merged copy. Files added by drag and drop or browsers without write access may use Save As or download instead.</p>
+            <p><strong>Save</strong> is available when pages from one PDF are included. If that PDF was opened with the browser file picker, it can be overwritten after confirmation. With multiple PDFs, Save is disabled; choose <strong>Download</strong> to export a merged copy. Use <strong>Print</strong> to print the edited PDF. Files added by drag and drop or browsers without write access may use Save As or download instead.</p>
           </details>
           <details>
             <summary>Will saving annotations make the PDF larger?</summary>
@@ -189,7 +193,7 @@
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
-  <script src="app.js?v=pdf-annotations-5"></script>
+  <script src="app.js?v=pdf-annotations-6"></script>
 </body>
 </html>
 
