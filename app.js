@@ -498,7 +498,14 @@
         annotation.x = Math.max(bounds.left, Math.min(bounds.right - annotation.boxWidth, annotation.x));
         const minimumHeight = Math.max(34, annotation.size * scale * 1.65);
         const content = element.querySelector(".page-text-content");
-        const boxHeight = Math.max(minimumHeight, content ? content.scrollHeight + 8 : minimumHeight);
+        let contentHeight = 0;
+        if (content) {
+          const previousHeight = content.style.height;
+          content.style.height = "auto";
+          contentHeight = content.scrollHeight;
+          content.style.height = previousHeight;
+        }
+        const boxHeight = Math.max(minimumHeight, contentHeight + 8);
         const minimumY = bounds.bottom + boxHeight / scale;
         annotation.y = Math.max(minimumY, Math.min(bounds.top, annotation.y));
         const [x, y] = activePreviewViewport.convertToViewportPoint(annotation.x, annotation.y);
