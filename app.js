@@ -1223,6 +1223,66 @@
         if (activePreviewPageId !== null) updatePreviewNavigation();
       }
 
+      function readPaperstackProject(attachments, expectedPageCount) {
+        const projectFile = attachments && attachments["paperstack-project.json"];
+        const baseFile = attachments && attachments["paperstack-base.pdf"];
+        if (!projectFile && !baseFile) return { project: null, baseBytes: null, warning: "" };
+        if (!projectFile || !baseFile || !projectFile.content || !baseFile.content) {
+          return {
+            project: null,
+            baseBytes: null,
+            warning: "This PDF has incomplete Paperstack edit data; its marks will remain part of the page."
+          };
+        }
+
+        try {
+          const project = JSON.parse(new TextDecoder().decode(projectFile.content));
+          if (project.format !== "paperstack-editable-pdf" ||
+              project.version !== 1 ||
+              !Array.isArray(project.pages) ||
+              project.pages.length !== expectedPageCount) {
+            throw new Error("The project data does not match the PDF pages.");
+          }
+          const validAnnotations = project.pages.every(page =>
+            page && Array.isArray(page.annotations) && page.annotations.every(annotation => {
+              if (!annotation || typeof annotation !== "object" ||
+                  !/^#[0-9a-f]{6}$/i.test(annotation.color || "")) return false;
+              if (annotation.type === "text") {
+                return typeof annotation.text === "string" &&
+                  Number.isFinite(annotation.x) &&
+                  Number.isFinite(annotation.y) &&
+                  Number.isFinite(annotation.size) &&
+                  Number.isFinite(annotation.boxWidth);
+              }
+              return (annotation.type === "draw" || annotation.type === "highlight") &&
+                Number.isFinite(annotation.size) &&
+                Array.isArray(annotation.points) &&
+                annotation.points.length > 0 &&
+                annotation.points.every(point =>
+                  point && Number.isFinite(point.x) && Number.isFinite(point.y)
+                );
+            })
+          );
+          if (!validAnnotations) throw new Error("The project contains invalid annotation data.");
+          return { project, baseBytes: baseFile.content, warning: "" };
+        } catch (error) {
+          console.error("Could not read Paperstack edit data:", error);
+          return {
+            project: null,
+            baseBytes: null,
+            warning: "Paperstack edit data could not be restored; its marks will remain part of the page."
+          };
+        }
+      }
+
+      function restoreProjectAnnotations(annotations) {
+        return annotations.map(annotation => ({
+          ...annotation,
+          id: annotation.type === "text" ? nextAnnotationId++ : annotation.id,
+          points: annotation.points ? annotation.points.map(point => ({ ...point })) : undefined
+        }));
+      }
+
       async function addFiles(fileList, fileHandles) {
         if (isLoading) {
           setStatus("Please wait for the current PDF operation to finish.", "");
@@ -1246,19 +1306,26 @@
         isLoading = true;
         updateToolbar();
         let added = 0;
+        let restoredProjects = 0;
         const errors = [];
+        const projectWarnings = [];
         for (const { file, handle } of files) {
           let cardBatch = document.createDocumentFragment();
           let cardsInBatch = 0;
           try {
             const bytes = new Uint8Array(await file.arrayBuffer());
             const color = randomColor();
-            const documentId = nextDocumentId++;
+            const inputDocumentId = nextDocumentId++;
+            let documentId = inputDocumentId;
             let totalPages;
+            let attachments = null;
             if (window.pdfjsLib) {
-              const documentLease = await acquireThumbnailPdf({ documentId, bytes });
+              const documentLease = await acquireThumbnailPdf({ documentId: inputDocumentId, bytes });
               try {
                 totalPages = documentLease.pdf.numPages;
+                if (typeof documentLease.pdf.getAttachments === "function") {
+                  attachments = await documentLease.pdf.getAttachments();
+                }
               } finally {
                 documentLease.release();
               }
@@ -1267,9 +1334,36 @@
               totalPages = pdf.getPageCount();
             }
             if (totalPages === 0) throw new Error("This PDF has no pages.");
+            const embeddedProject = readPaperstackProject(attachments, totalPages);
+            if (embeddedProject.warning) projectWarnings.push(file.name + ": " + embeddedProject.warning);
+            let pageBytes = bytes;
+            let project = null;
+            if (embeddedProject.project) {
+              try {
+                const baseDocument = await PDFLib.PDFDocument.load(embeddedProject.baseBytes);
+                if (baseDocument.getPageCount() !== totalPages) {
+                  throw new Error("The unmarked page data does not match the PDF.");
+                }
+                pageBytes = embeddedProject.baseBytes;
+                project = embeddedProject.project;
+                documentId = nextDocumentId++;
+                restoredProjects++;
+              } catch (error) {
+                console.error("Could not restore the unmarked Paperstack pages:", error);
+                projectWarnings.push(file.name + ": Paperstack edit data could not be restored; its marks will remain part of the page.");
+              }
+            }
             if (handle) sourceFileHandles.set(documentId, handle);
             for (let pageIndex = 0; pageIndex < totalPages; pageIndex++) {
-              const page = { id: nextPageId++, documentId, fileName: file.name, pageIndex, bytes, color, annotations: [] };
+              const page = {
+                id: nextPageId++,
+                documentId,
+                fileName: file.name,
+                pageIndex,
+                bytes: pageBytes,
+                color,
+                annotations: project ? restoreProjectAnnotations(project.pages[pageIndex].annotations) : []
+              };
               pages.push(page);
               createPageCard(page, cardBatch);
               added++;
@@ -1294,8 +1388,14 @@
         if (added > 0) recordUndo(previousPages);
         isLoading = false;
         updateToolbar();
-        if (errors.length) setStatus((added ? "Added " + added + " pages. " : "") + errors.join(" "), "error");
-        else setStatus("Added " + added + " " + (added === 1 ? "page" : "pages") + " from " + files.length + " " + (files.length === 1 ? "PDF." : "PDFs.") + " Thumbnails load as you scroll.", "success");
+        const resultMessage = "Added " + added + " " + (added === 1 ? "page" : "pages") +
+          " from " + files.length + " " + (files.length === 1 ? "PDF." : "PDFs.");
+        const details = [];
+        if (restoredProjects) details.push("Editable Paperstack annotations were restored.");
+        if (errors.length) details.push(errors.join(" "));
+        if (projectWarnings.length) details.push(projectWarnings.join(" "));
+        if (!errors.length && !projectWarnings.length) details.push("Thumbnails load as you scroll.");
+        setStatus(resultMessage + " " + details.join(" "), errors.length || projectWarnings.length ? "error" : "success");
         fileInput.value = "";
       }
 
@@ -1595,6 +1695,8 @@
           }
           setStatus("Combining pages…", "");
           const mergedPdf = await PDFLib.PDFDocument.create();
+          const hasAnnotations = pages.some(page => page.annotations && page.annotations.length);
+          const unmarkedPdf = hasAnnotations ? await PDFLib.PDFDocument.create() : null;
           const fontNames = new Set();
           for (const page of pages) {
             for (const annotation of page.annotations || []) {
@@ -1612,9 +1714,32 @@
               source = await PDFLib.PDFDocument.load(page.bytes);
               sourceDocuments.set(page.documentId, source);
             }
+            if (unmarkedPdf) {
+              const [unmarkedPage] = await unmarkedPdf.copyPages(source, [page.pageIndex]);
+              unmarkedPdf.addPage(unmarkedPage);
+            }
             const [copiedPage] = await mergedPdf.copyPages(source, [page.pageIndex]);
             applyAnnotations(copiedPage, page.annotations || [], annotationFonts);
             mergedPdf.addPage(copiedPage);
+          }
+          if (unmarkedPdf) {
+            const project = {
+              format: "paperstack-editable-pdf",
+              version: 1,
+              pages: pages.map(page => ({ annotations: page.annotations || [] }))
+            };
+            await mergedPdf.attach(await unmarkedPdf.save(), "paperstack-base.pdf", {
+              mimeType: "application/pdf",
+              description: "Unmarked pages used to restore editable Paperstack annotations."
+            });
+            await mergedPdf.attach(
+              new TextEncoder().encode(JSON.stringify(project)),
+              "paperstack-project.json",
+              {
+                mimeType: "application/json",
+                description: "Editable annotation data for Paperstack."
+              }
+            );
           }
           const output = await mergedPdf.save();
           if (saveToSource && fileHandle) {

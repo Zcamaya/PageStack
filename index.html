@@ -103,11 +103,15 @@
           </details>
           <details>
             <summary>Can I annotate or delete pages?</summary>
-            <p>Yes. Remove pages from the workspace before merging. In the page preview, add editable text, draw, highlight, or erase marks. Annotations are included in the saved PDF; source-color page outlines are only shown in the editor.</p>
+            <p>Yes. Remove pages from the workspace before saving. In the page preview, add editable text, draw, highlight, or erase marks. PDFs exported with annotations keep Paperstack edit data, so you can reopen them here to edit or remove those marks. Other PDF viewers display the marks but may not let you edit them; a viewer that rewrites the PDF may also remove the edit data.</p>
           </details>
           <details>
             <summary>How do I save the edited PDF?</summary>
             <p><strong>Save</strong> is available when pages from one PDF are included. If that PDF was opened with the browser file picker, it can be overwritten after confirmation. With multiple PDFs, Save is disabled; choose <strong>Download</strong> to export a merged copy. Files added by drag and drop or browsers without write access may use Save As or download instead.</p>
+          </details>
+          <details>
+            <summary>Will saving annotations make the PDF larger?</summary>
+            <p>When annotations are present, Paperstack includes the unmarked pages and its edit data inside the PDF so the annotations can be restored in this editor. This can increase the file size. Other PDF viewers show the saved marks as part of the page.</p>
           </details>
           <details>
             <summary>Why can a large upload take time?</summary>
