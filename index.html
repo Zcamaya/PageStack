@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f6f8">
-  <title>Paperstack — PDF editor</title>
+  <meta name="description" content="Combine PDFs, reorder or remove pages, add text and marks, and download your edited PDF in your browser with Paperstack.">
+  <title>Free Online PDF Editor — Paperstack</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -72,7 +73,59 @@
           <div class="status" id="status" role="status" aria-live="polite"></div>
         </div>
       </section>
+
+      <section class="help-content" aria-labelledby="help-title">
+        <p class="eyebrow">How it works</p>
+        <h2 id="help-title">A simple PDF editor for arranging and annotating pages</h2>
+        <p>Paperstack is a browser-based PDF editor for combining files, changing page order, removing pages, and adding text or marks. Add several PDFs, arrange the pages, then download a merged copy.</p>
+
+        <h3>How to edit a PDF with Paperstack</h3>
+        <ol>
+          <li>Select <strong>Add PDFs</strong> or drag PDF files into the workspace. Thumbnails load as you scroll.</li>
+          <li>Drag page cards to reorder them. Use a page’s remove button to exclude it from the result.</li>
+          <li>Double-click a page to open the preview. Use Text, Draw, Highlight, or Eraser to annotate it.</li>
+          <li>Select <strong>Merge &amp; download</strong> to save the edited pages as a new PDF.</li>
+        </ol>
+
+        <h3>Frequently asked questions</h3>
+        <div class="faq-list">
+          <details>
+            <summary>Are my PDF files uploaded?</summary>
+            <p>The editor reads and processes selected PDF files in your browser and does not send them to a Paperstack file-processing server. The page loads PDF.js and pdf-lib from a CDN; those services and GitHub Pages may receive normal technical request data when your browser loads the site. See the <a href="privacy.html">Privacy Policy</a>.</p>
+          </details>
+          <details>
+            <summary>How do I combine multiple PDFs?</summary>
+            <p>Add more than one PDF, arrange the page cards in the order you want, remove any unwanted pages, then select <strong>Merge &amp; download</strong>.</p>
+          </details>
+          <details>
+            <summary>Can I annotate or delete pages?</summary>
+            <p>Yes. Remove pages from the workspace before merging. In the page preview, add editable text, draw, highlight, or erase marks. Annotations are included in the downloaded PDF; source-color page outlines are only shown in the editor.</p>
+          </details>
+          <details>
+            <summary>How do I keep the edited PDF?</summary>
+            <p>Select <strong>Merge &amp; download</strong>. Paperstack creates a new PDF download; your original files are not changed.</p>
+          </details>
+          <details>
+            <summary>Why can a large upload take time?</summary>
+            <p>Very large PDFs and many pages need more memory and rendering time. Paperstack loads page thumbnails as they approach the screen to reduce initial work. Keeping fewer documents open can help on devices with limited memory.</p>
+          </details>
+        </div>
+      </section>
     </main>
+    <aside class="ad-slot" aria-label="Advertisement">
+      <span class="ad-slot-label">Advertisement</span>
+      <p>Ad space reserved. No ads are currently displayed.</p>
+    </aside>
+    <footer class="site-footer">
+      <a class="footer-brand" href="index.html">Paperstack</a>
+      <nav aria-label="Site information">
+        <a href="about.html">About</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="https://github.com/Zcamaya/PageStack/issues">Support</a>
+      </nav>
+      <p>PDFs are processed in your browser. Please don’t post private documents in public support issues.</p>
+    </footer>
     <input id="file-input" type="file" accept="application/pdf,.pdf" multiple>
   </div>
 

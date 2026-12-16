@@ -2,6 +2,8 @@
 
 A lightweight PDF page editor that runs in your browser. Open `index.html` in a modern browser while connected to the internet; PDF.js and pdf-lib are loaded from CDN. The interface, styles, and application logic are kept separately in `index.html`, `styles.css`, and `app.js`.
 
+The site also includes a short usage guide and FAQ below the editor, plus About, Privacy Policy, and Terms pages. The footer contains a clearly marked reserved ad space; no advertising network or ad scripts are currently configured.
+
 ## Features
 
 - Add multiple PDF files at once, or drag and drop them into the editor.
@@ -18,4 +20,4 @@ A lightweight PDF page editor that runs in your browser. Open `index.html` in a 
 - Undo and redo additions, removals, clearing, and reordering with the toolbar or Ctrl/Cmd+Z, Ctrl/Cmd+Y, and Ctrl/Cmd+Shift+Z.
 - Merge the remaining pages and download the result as `merged.pdf`.
 
-PDF files are read and processed locally in your browser; they are not uploaded to a server. Refreshing the page clears the current workspace.
+PDF files are read and processed in your browser and are not uploaded to a Paperstack file-processing server. The site itself is hosted on GitHub Pages and loads PDF.js and pdf-lib from cdnjs; see [privacy.html](privacy.html) for details about those third-party requests. Refreshing the page clears the current workspace.
