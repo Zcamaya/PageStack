@@ -16,6 +16,11 @@
       const dropZone = document.getElementById("drop-zone");
       const status = document.getElementById("status");
       const pagePreviewOverlay = document.getElementById("page-preview-overlay");
+      const printPreviewOverlay = document.getElementById("print-preview-overlay");
+      const printPreviewFrame = document.getElementById("print-preview-frame");
+      const printPreviewClose = document.getElementById("print-preview-close");
+      const printPreviewCancel = document.getElementById("print-preview-cancel");
+      const printPreviewAction = document.getElementById("print-preview-action");
       const pagePreviewTitle = document.getElementById("page-preview-title");
       const pagePreviewContent = document.getElementById("page-preview-content");
       const pagePreviewClose = document.getElementById("page-preview-close");
@@ -76,6 +81,7 @@
       let nextAnnotationId = 0;
       let nextPdfAnnotationId = 0;
       let activeThumbnailRenders = 0;
+      let printPreviewUrl = null;
 
       const thumbnailObserver = "IntersectionObserver" in window
         ? new IntersectionObserver(entries => {
@@ -119,6 +125,27 @@
         activeEraser = null;
         activeTextTransform = null;
         selectedTextAnnotationId = null;
+      }
+
+      function showPrintPreview(bytes) {
+        if (printPreviewUrl) URL.revokeObjectURL(printPreviewUrl);
+        printPreviewUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+        printPreviewAction.disabled = true;
+        printPreviewFrame.onload = () => {
+          if (printPreviewUrl) printPreviewAction.disabled = false;
+        };
+        printPreviewFrame.src = printPreviewUrl;
+        printPreviewOverlay.hidden = false;
+        printPreviewClose.focus();
+      }
+
+      function closePrintPreview() {
+        printPreviewOverlay.hidden = true;
+        printPreviewFrame.src = "about:blank";
+        printPreviewAction.disabled = true;
+        if (printPreviewUrl) URL.revokeObjectURL(printPreviewUrl);
+        printPreviewUrl = null;
+        if (!printButton.disabled) printButton.focus();
       }
 
       async function showPagePreview(page) {
@@ -1841,6 +1868,10 @@
       });
 
       document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && !printPreviewOverlay.hidden) {
+          closePrintPreview();
+          return;
+        }
         if (event.key === "Escape" && !pagePreviewOverlay.hidden) {
           closePagePreview();
           return;
@@ -2210,7 +2241,7 @@
         });
       }
 
-      async function exportPdf(saveToSource, printWindow) {
+      async function exportPdf(saveToSource, shouldPrint) {
         const sourceCount = new Set(pages.map(page => page.documentId)).size;
         if (!window.PDFLib || !pages.length || (saveToSource && sourceCount !== 1)) return;
         isLoading = true;
@@ -2324,21 +2355,9 @@
                 : "Your merged PDF has been saved.",
               "success"
             );
-          } else if (printWindow) {
-            if (printWindow.closed) throw new Error("The print window was closed.");
-            const url = URL.createObjectURL(new Blob([output], { type: "application/pdf" }));
-            printWindow.addEventListener("load", () => {
-              try {
-                printWindow.focus();
-                printWindow.print();
-              } catch (error) {
-                console.error("Could not open the print dialog:", error);
-                setStatus("The edited PDF is open, but the print dialog could not be opened.", "error");
-              }
-            }, { once: true });
-            printWindow.location.href = url;
-            setTimeout(() => URL.revokeObjectURL(url), 60000);
-            setStatus("Opening the print dialog…", "success");
+          } else if (shouldPrint) {
+            showPrintPreview(output);
+            setStatus("Print preview is ready. Choose Print to open the browser print dialog.", "success");
           } else {
             const url = URL.createObjectURL(new Blob([output], { type: "application/pdf" }));
             const link = document.createElement("a");
@@ -2356,10 +2375,9 @@
             );
           }
         } catch (error) {
-          if (printWindow && !printWindow.closed) printWindow.close();
           console.error("Could not create, save, or print the merged PDF:", error);
           setStatus(
-            printWindow
+            shouldPrint
               ? "Could not prepare the PDF for printing: " + (error.message || "unknown error")
               : "Could not save the merged PDF: " + (error.message || "unknown error"),
             "error"
@@ -2372,13 +2390,22 @@
 
       saveButton.addEventListener("click", () => exportPdf(true));
       downloadButton.addEventListener("click", () => exportPdf(false));
-      printButton.addEventListener("click", () => {
-        const printWindow = window.open("about:blank", "_blank");
-        if (!printWindow) {
-          setStatus("The print window was blocked. Allow pop-ups for this page and try again.", "error");
-          return;
+      printButton.addEventListener("click", () => exportPdf(false, true));
+      printPreviewClose.addEventListener("click", closePrintPreview);
+      printPreviewCancel.addEventListener("click", closePrintPreview);
+      printPreviewOverlay.addEventListener("click", event => {
+        if (event.target === printPreviewOverlay) closePrintPreview();
+      });
+      printPreviewAction.addEventListener("click", () => {
+        try {
+          const printWindow = printPreviewFrame.contentWindow;
+          if (!printWindow || !printPreviewUrl) throw new Error("The print preview is not ready.");
+          printWindow.focus();
+          printWindow.print();
+        } catch (error) {
+          console.error("Could not open the embedded PDF print dialog:", error);
+          setStatus("Could not open the print dialog from the embedded preview.", "error");
         }
-        exportPdf(false, printWindow);
       });
 
       ["dragenter", "dragover"].forEach(type => dropZone.addEventListener(type, event => {

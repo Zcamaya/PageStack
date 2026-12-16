@@ -92,7 +92,7 @@
           <li>Select <strong>Add PDFs</strong> or drag PDF files into the workspace. Thumbnails load as you scroll.</li>
           <li>Drag page cards to reorder them. Use a page’s remove button to exclude it from the result.</li>
           <li>Double-click a page to open the preview. Use Text, Draw, Highlight, or Eraser to annotate it.</li>
-          <li>Select <strong>Save</strong> to update a single source PDF where supported, <strong>Download</strong> to export the edited pages, or <strong>Print</strong> to open the browser print dialog.</li>
+          <li>Select <strong>Save</strong> to update a single source PDF where supported, <strong>Download</strong> to export the edited pages, or <strong>Print</strong> to preview the edited PDF inside the app before printing.</li>
         </ol>
 
         <h3>Frequently asked questions</h3>
@@ -111,7 +111,7 @@
           </details>
           <details>
             <summary>How do I save the edited PDF?</summary>
-            <p><strong>Save</strong> is available when pages from one PDF are included. If that PDF was opened with the browser file picker, it can be overwritten after confirmation. With multiple PDFs, Save is disabled; choose <strong>Download</strong> to export a merged copy. Use <strong>Print</strong> to print the edited PDF. Files added by drag and drop or browsers without write access may use Save As or download instead.</p>
+            <p><strong>Save</strong> is available when pages from one PDF are included. If that PDF was opened with the browser file picker, it can be overwritten after confirmation. With multiple PDFs, Save is disabled; choose <strong>Download</strong> to export a merged copy. Use <strong>Print</strong> to open an in-app PDF preview, then select Print to open the browser print dialog. Files added by drag and drop or browsers without write access may use Save As or download instead.</p>
           </details>
           <details>
             <summary>Will saving annotations make the PDF larger?</summary>
@@ -191,9 +191,26 @@
     </section>
   </div>
 
+  <div class="page-preview-overlay print-preview-overlay" id="print-preview-overlay" hidden>
+    <section class="page-preview-dialog print-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="print-preview-title">
+      <header class="page-preview-header">
+        <h2 id="print-preview-title">Print edited PDF</h2>
+        <button class="page-preview-close" id="print-preview-close" type="button" aria-label="Close print preview" title="Close print preview">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m6 6 8 8m0-8-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </header>
+      <p class="print-preview-help">Review the PDF below, then choose Print to open your browser’s print dialog.</p>
+      <iframe class="print-preview-frame" id="print-preview-frame" title="Edited PDF print preview"></iframe>
+      <footer class="print-preview-actions">
+        <button class="btn" id="print-preview-cancel" type="button">Close</button>
+        <button class="btn btn-primary" id="print-preview-action" type="button" disabled>Print</button>
+      </footer>
+    </section>
+  </div>
+
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
-  <script src="app.js?v=pdf-annotations-6"></script>
+  <script src="app.js?v=pdf-annotations-7"></script>
 </body>
 </html>
 
