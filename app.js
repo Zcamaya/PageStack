@@ -63,6 +63,7 @@
       let activePreviewFitScale = 1;
       let activePreviewPdf = null;
       let activePreviewPdfPage = null;
+      let activePreviewTextContent = null;
       let activePreviewRenderTask = null;
       let previewQualityTimer = null;
       let previewRenderVersion = 0;
@@ -74,6 +75,9 @@
       let activeEraser = null;
       let activeTextTransform = null;
       let selectedTextAnnotationId = null;
+      let pendingHighlightClick = null;
+      let highlightClickTimer = null;
+      let highlightMeasureContext = null;
       let nextAnnotationId = 0;
       let nextPdfAnnotationId = 0;
       let activeThumbnailRenders = 0;
@@ -101,6 +105,7 @@
       }
 
       function closePagePreview() {
+        commitPendingHighlightClick();
         previewRequestId++;
         if (previewQualityTimer) clearTimeout(previewQualityTimer);
         previewQualityTimer = null;
@@ -110,6 +115,7 @@
         if (activePreviewPdf) activePreviewPdf.destroy();
         activePreviewPdf = null;
         activePreviewPdfPage = null;
+        activePreviewTextContent = null;
         pagePreviewOverlay.hidden = true;
         pagePreviewContent.replaceChildren();
         activePreviewPageId = null;
@@ -121,6 +127,20 @@
         activeEraser = null;
         activeTextTransform = null;
         selectedTextAnnotationId = null;
+      }
+
+      function commitPendingHighlightClick() {
+        if (highlightClickTimer) clearTimeout(highlightClickTimer);
+        highlightClickTimer = null;
+        const pending = pendingHighlightClick;
+        pendingHighlightClick = null;
+        if (pending && pending.pageId === activePreviewPageId) saveAnnotation(pending.annotation);
+      }
+
+      function discardPendingHighlightClick() {
+        if (highlightClickTimer) clearTimeout(highlightClickTimer);
+        highlightClickTimer = null;
+        pendingHighlightClick = null;
       }
 
       function printPdf(bytes) {
@@ -156,6 +176,7 @@
       }
 
       async function showPagePreview(page) {
+        commitPendingHighlightClick();
         if (previewQualityTimer) clearTimeout(previewQualityTimer);
         previewQualityTimer = null;
         previewRenderVersion++;
@@ -164,6 +185,7 @@
         if (activePreviewPdf) activePreviewPdf.destroy();
         activePreviewPdf = null;
         activePreviewPdfPage = null;
+        activePreviewTextContent = null;
         const requestId = ++previewRequestId;
         activePreviewPageId = page.id;
         selectedTextAnnotationId = null;
@@ -201,6 +223,13 @@
         try {
           pdf = await pdfjsLib.getDocument({ data: page.bytes.slice() }).promise;
           const pdfPage = await pdf.getPage(page.pageIndex + 1);
+          const textContentPromise = pdfPage.getTextContent().catch(error => {
+            if (requestId === previewRequestId) {
+              console.error("Could not read page text for click highlighting:", error);
+              annotationFeedback.textContent = "Click highlighting is unavailable on this page. Drag to highlight.";
+            }
+            return null;
+          });
           const baseViewport = pdfPage.getViewport({ scale: 1 });
           const availableWidth = Math.max(100, pagePreviewContent.clientWidth - 32);
           const availableHeight = Math.max(100, pagePreviewContent.clientHeight - 32);
@@ -259,6 +288,11 @@
           renderAnnotationLayer();
           activePreviewPdf = pdf;
           activePreviewPdfPage = pdfPage;
+          textContentPromise.then(content => {
+            if (content && requestId === previewRequestId && activePreviewPdfPage === pdfPage) {
+              activePreviewTextContent = content;
+            }
+          });
           pdf = null;
           if (outputScale + 0.01 < Math.min((window.devicePixelRatio || 1) * previewZoom, 4, maxDimensionScale)) {
             schedulePreviewQualityRender();
@@ -469,12 +503,221 @@
             selectedAnnotationTool === "view" ? "default" : "crosshair";
       }
 
-      function annotationPointFromEvent(event) {
+      function annotationViewportPointFromEvent(event) {
         const bounds = annotationLayer.getBoundingClientRect();
         const x = (event.clientX - bounds.left) * activePreviewOutputScale / previewZoom;
         const y = (event.clientY - bounds.top) * activePreviewOutputScale / previewZoom;
-        const [pdfX, pdfY] = activePreviewViewport.convertToPdfPoint(x, y);
+        return { x, y };
+      }
+
+      function annotationPointFromEvent(event) {
+        const point = annotationViewportPointFromEvent(event);
+        const [pdfX, pdfY] = activePreviewViewport.convertToPdfPoint(point.x, point.y);
         return { x: pdfX, y: pdfY };
+      }
+
+      function getTextRunGeometry(item, viewport) {
+        if (!item || typeof item.str !== "string" || !item.str.trim() || !item.transform) return null;
+        const [a, b, c, d, e, f] = item.transform;
+        const [va, vb, vc, vd, ve, vf] = viewport.transform;
+        const transform = [
+          va * a + vc * b,
+          vb * a + vd * b,
+          va * c + vc * d,
+          vb * c + vd * d,
+          va * e + vc * f + ve,
+          vb * e + vd * f + vf
+        ];
+        const width = Math.abs(item.width * viewport.scale);
+        const height = Math.hypot(transform[2], transform[3]);
+        const directionLength = Math.hypot(transform[0], transform[1]);
+        if (!width || !height || !directionLength) return null;
+        const baseline = { x: transform[4], y: transform[5] };
+        const direction = { x: transform[0] / directionLength, y: transform[1] / directionLength };
+        const up = { x: transform[2] / height, y: transform[3] / height };
+        const end = { x: baseline.x + direction.x * width, y: baseline.y + direction.y * width };
+        const corners = [
+          baseline,
+          end,
+          { x: baseline.x + up.x * height, y: baseline.y + up.y * height },
+          { x: end.x + up.x * height, y: end.y + up.y * height }
+        ];
+        return {
+          item,
+          baseline,
+          direction,
+          up,
+          width,
+          height,
+          bounds: {
+            left: Math.min(...corners.map(point => point.x)),
+            right: Math.max(...corners.map(point => point.x)),
+            top: Math.min(...corners.map(point => point.y)),
+            bottom: Math.max(...corners.map(point => point.y))
+          }
+        };
+      }
+
+      function getTextRunWords(run) {
+        if (!highlightMeasureContext) {
+          highlightMeasureContext = document.createElement("canvas").getContext("2d");
+        }
+        const style = activePreviewTextContent.styles[run.item.fontName];
+        highlightMeasureContext.font = Math.max(1, run.height) + "px " +
+          (style && style.fontFamily ? style.fontFamily : "sans-serif");
+        const measuredWidth = highlightMeasureContext.measureText(run.item.str).width;
+        const useMeasuredWidth = Number.isFinite(measuredWidth) && measuredWidth > 0;
+        const fallbackWidth = Math.max(1, run.item.str.length);
+        const offsetFor = index => {
+          const ratio = useMeasuredWidth
+            ? highlightMeasureContext.measureText(run.item.str.slice(0, index)).width / measuredWidth
+            : index / fallbackWidth;
+          return Math.max(0, Math.min(run.width, ratio * run.width));
+        };
+        const words = [];
+        const wordPattern = /\S+/g;
+        let match;
+        while ((match = wordPattern.exec(run.item.str)) !== null) {
+          const startRatio = offsetFor(match.index) / run.width;
+          const endRatio = offsetFor(match.index + match[0].length) / run.width;
+          words.push(run.item.dir === "rtl"
+            ? { start: (1 - endRatio) * run.width, end: (1 - startRatio) * run.width }
+            : { start: startRatio * run.width, end: endRatio * run.width });
+        }
+        return words;
+      }
+
+      function textRunSegmentBounds(run, start, end) {
+        const startPoint = {
+          x: run.baseline.x + run.direction.x * start,
+          y: run.baseline.y + run.direction.y * start
+        };
+        const endPoint = {
+          x: run.baseline.x + run.direction.x * end,
+          y: run.baseline.y + run.direction.y * end
+        };
+        const corners = [
+          startPoint,
+          endPoint,
+          { x: startPoint.x + run.up.x * run.height, y: startPoint.y + run.up.y * run.height },
+          { x: endPoint.x + run.up.x * run.height, y: endPoint.y + run.up.y * run.height }
+        ];
+        return {
+          left: Math.min(...corners.map(point => point.x)),
+          right: Math.max(...corners.map(point => point.x)),
+          top: Math.min(...corners.map(point => point.y)),
+          bottom: Math.max(...corners.map(point => point.y))
+        };
+      }
+
+      function findTextWordAt(point) {
+        if (!activePreviewTextContent || !activePreviewViewport) return null;
+        const runs = activePreviewTextContent.items
+          .map(item => getTextRunGeometry(item, activePreviewViewport))
+          .filter(Boolean);
+        let hit = null;
+        let hitArea = Infinity;
+        for (const run of runs) {
+          for (const word of getTextRunWords(run)) {
+            const bounds = textRunSegmentBounds(run, word.start, word.end);
+            if (point.x < bounds.left - 1 || point.x > bounds.right + 1 ||
+                point.y < bounds.top - 1 || point.y > bounds.bottom + 1) continue;
+            const area = (bounds.right - bounds.left) * (bounds.bottom - bounds.top);
+            if (area < hitArea) {
+              hit = { run, word, runs };
+              hitArea = area;
+            }
+          }
+        }
+        return hit;
+      }
+
+      function makeTextHighlightAnnotation(start, end, color, height) {
+        const viewport = activePreviewViewport;
+        const size = Math.max(1, Math.min(
+          Number(annotationSizeInput.value),
+          height / viewport.scale / 3
+        ));
+        return {
+          type: "highlight",
+          color,
+          size,
+          points: [start, end].map(point => {
+            const [x, y] = viewport.convertToPdfPoint(point.x, point.y);
+            return { x, y };
+          })
+        };
+      }
+
+      function createTextHighlight(point, color, wholeLine) {
+        const hit = findTextWordAt(point);
+        if (!hit) return null;
+        if (!wholeLine) {
+          const midline = hit.run.height / 2;
+          const start = {
+            x: hit.run.baseline.x + hit.run.direction.x * hit.word.start + hit.run.up.x * midline,
+            y: hit.run.baseline.y + hit.run.direction.y * hit.word.start + hit.run.up.y * midline
+          };
+          const end = {
+            x: hit.run.baseline.x + hit.run.direction.x * hit.word.end + hit.run.up.x * midline,
+            y: hit.run.baseline.y + hit.run.direction.y * hit.word.end + hit.run.up.y * midline
+          };
+          return makeTextHighlightAnnotation(start, end, color, hit.run.height);
+        }
+
+        const target = hit.run;
+        const lineRuns = hit.runs
+          .filter(run => Math.abs(run.baseline.y - target.baseline.y) <=
+            Math.max(2, Math.min(run.height, target.height) * 0.4))
+          .sort((left, right) => left.bounds.left - right.bounds.left);
+        const targetIndex = lineRuns.findIndex(run => run.item === target.item);
+        if (targetIndex < 0) return null;
+        const gapLimit = Math.max(12, target.height * 2);
+        let first = targetIndex;
+        let last = targetIndex;
+        while (first > 0 && lineRuns[first].bounds.left - lineRuns[first - 1].bounds.right <= gapLimit) first--;
+        while (last + 1 < lineRuns.length &&
+               lineRuns[last + 1].bounds.left - lineRuns[last].bounds.right <= gapLimit) last++;
+        const selectedRuns = lineRuns.slice(first, last + 1);
+        const left = Math.min(...selectedRuns.map(run => run.bounds.left));
+        const right = Math.max(...selectedRuns.map(run => run.bounds.right));
+        const top = Math.min(...selectedRuns.map(run => run.bounds.top));
+        const bottom = Math.max(...selectedRuns.map(run => run.bounds.bottom));
+        return makeTextHighlightAnnotation(
+          { x: left, y: (top + bottom) / 2 },
+          { x: right, y: (top + bottom) / 2 },
+          color,
+          Math.max(...selectedRuns.map(run => run.height))
+        );
+      }
+
+      function queueHighlightClick(annotation, event) {
+        const now = performance.now();
+        const point = { x: event.clientX, y: event.clientY };
+        if (pendingHighlightClick &&
+            pendingHighlightClick.pageId === activePreviewPageId &&
+            now - pendingHighlightClick.createdAt <= 400 &&
+            Math.hypot(point.x - pendingHighlightClick.clientPoint.x,
+              point.y - pendingHighlightClick.clientPoint.y) <= 24) {
+          discardPendingHighlightClick();
+          const lineAnnotation = createTextHighlight(
+            annotationViewportPointFromEvent(event),
+            annotation.color,
+            true
+          );
+          saveAnnotation(lineAnnotation || annotation);
+          return;
+        }
+
+        commitPendingHighlightClick();
+        pendingHighlightClick = {
+          annotation,
+          clientPoint: point,
+          createdAt: now,
+          pageId: activePreviewPageId
+        };
+        renderAnnotationLayer();
+        highlightClickTimer = setTimeout(commitPendingHighlightClick, 400);
       }
 
       function drawAnnotation(context, annotation, viewport) {
@@ -601,6 +844,9 @@
         (page.annotations || []).filter(annotation => annotation.type !== "text")
           .forEach(annotation => drawAnnotation(context, annotation));
         if (activeStroke) drawAnnotation(context, activeStroke);
+        if (pendingHighlightClick && pendingHighlightClick.pageId === activePreviewPageId) {
+          drawAnnotation(context, pendingHighlightClick.annotation);
+        }
       }
 
       function positionTextAnnotation(annotation, element) {
@@ -1052,7 +1298,11 @@
           color,
           size,
           points: [point],
-          pointerId: event.pointerId
+          pointerId: event.pointerId,
+          startClientX: event.clientX,
+          startClientY: event.clientY,
+          startViewportPoint: annotationViewportPointFromEvent(event),
+          didDrag: false
         };
         annotationLayer.setPointerCapture(event.pointerId);
         renderAnnotationLayer();
@@ -1064,6 +1314,12 @@
           return;
         }
         if (!activeStroke || activeStroke.pointerId !== event.pointerId) return;
+        if (Math.hypot(
+          event.clientX - activeStroke.startClientX,
+          event.clientY - activeStroke.startClientY
+        ) >= 3) {
+          activeStroke.didDrag = true;
+        }
         const point = annotationPointFromEvent(event);
         const lastPoint = activeStroke.points[activeStroke.points.length - 1];
         if (Math.hypot(point.x - lastPoint.x, point.y - lastPoint.y) < 0.5) return;
@@ -1082,13 +1338,27 @@
           return;
         }
         if (!activeStroke || activeStroke.pointerId !== event.pointerId) return;
-        const annotation = {
-          type: activeStroke.type,
-          color: activeStroke.color,
-          size: activeStroke.size,
-          points: activeStroke.points
-        };
+        const stroke = activeStroke;
         activeStroke = null;
+        if (stroke.type === "highlight" && !stroke.didDrag) {
+          const wordAnnotation = createTextHighlight(stroke.startViewportPoint, stroke.color, false);
+          queueHighlightClick(
+            wordAnnotation || {
+              type: stroke.type,
+              color: stroke.color,
+              size: stroke.size,
+              points: [stroke.points[0]]
+            },
+            event
+          );
+          return;
+        }
+        const annotation = {
+          type: stroke.type,
+          color: stroke.color,
+          size: stroke.size,
+          points: stroke.points
+        };
         saveAnnotation(annotation);
       }
 
@@ -2443,6 +2713,7 @@
       document.addEventListener("pointercancel", finishTextTransform);
       annotationToolButtons.forEach(button => {
         button.addEventListener("click", () => {
+          commitPendingHighlightClick();
           const nextTool = button.dataset.annotationTool;
           if (nextTool !== "text") selectTextAnnotation(null);
           if (nextTool === "view") {
@@ -2466,7 +2737,7 @@
           } else if (selectedAnnotationTool === "draw") {
             annotationFeedback.textContent = "Drag across the page to draw.";
           } else if (selectedAnnotationTool === "highlight") {
-            annotationFeedback.textContent = "Drag across the page to highlight.";
+            annotationFeedback.textContent = "Click a word, double-click a line, or drag to highlight.";
           } else if (selectedAnnotationTool === "erase") {
             annotationFeedback.textContent = "Drag over a drawing or highlight to remove the whole mark.";
           } else {
