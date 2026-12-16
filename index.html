@@ -103,7 +103,7 @@
           </details>
           <details>
             <summary>Can I annotate or delete pages?</summary>
-            <p>Yes. Remove pages from the workspace before saving. In the page preview, add editable text, draw, highlight, or erase marks. PDFs exported with annotations keep Paperstack edit data, so you can reopen them here to edit or remove those marks. Other PDF viewers display the marks but may not let you edit them; a viewer that rewrites the PDF may also remove the edit data.</p>
+            <p>Yes. Remove pages from the workspace before saving. In the page preview, add text, draw, or highlight. Exported marks are standard PDF annotations (FreeText, Ink, and Highlight) for compatibility with viewers such as Microsoft Edge, and keep Paperstack edit data so you can reopen them here. Annotation editing varies by PDF viewer; a viewer that rewrites the PDF may remove the Paperstack edit data.</p>
           </details>
           <details>
             <summary>How do I save the edited PDF?</summary>
@@ -111,7 +111,7 @@
           </details>
           <details>
             <summary>Will saving annotations make the PDF larger?</summary>
-            <p>When annotations are present, Paperstack includes the unmarked pages and its edit data inside the PDF so the annotations can be restored in this editor. This can increase the file size. Other PDF viewers show the saved marks as part of the page.</p>
+            <p>When annotations are present, Paperstack includes the unmarked pages and edit data inside the PDF so the annotations can be restored here. The annotations are also stored as standard PDF comments. This can increase the file size; support for editing those comments varies between viewers.</p>
           </details>
           <details>
             <summary>Why can a large upload take time?</summary>
@@ -189,7 +189,7 @@
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
-  <script src="app.js?v=f3a21fc"></script>
+  <script src="app.js?v=pdf-annotations-1"></script>
 </body>
 </html>
 

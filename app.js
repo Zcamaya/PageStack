@@ -72,6 +72,7 @@
       let activeTextTransform = null;
       let selectedTextAnnotationId = null;
       let nextAnnotationId = 0;
+      let nextPdfAnnotationId = 0;
       let activeThumbnailRenders = 0;
 
       const thumbnailObserver = "IntersectionObserver" in window
@@ -1500,15 +1501,6 @@
         }
       });
 
-      function pdfColorFromHex(hex) {
-        const value = Number.parseInt(hex.slice(1), 16);
-        return PDFLib.rgb(
-          ((value >> 16) & 255) / 255,
-          ((value >> 8) & 255) / 255,
-          (value & 255) / 255
-        );
-      }
-
       function annotationFontName(annotation) {
         const families = {
           Helvetica: {
@@ -1578,74 +1570,269 @@
         return lines;
       }
 
-      function applyAnnotations(pdfPage, annotations, fonts) {
-        for (const annotation of annotations) {
-          const color = pdfColorFromHex(annotation.color);
-          if (annotation.type === "text") {
-            if (!annotation.text.trim()) continue;
-            const font = fonts[annotationFontName(annotation)];
-            const hasDecoration = Boolean(annotation.underline || annotation.strikethrough);
-            const lineHeight = annotation.size * 1.25;
-            const textOptions = {
-              x: annotation.x,
-              y: annotation.y,
-              size: annotation.size,
-              maxWidth: annotation.boxWidth,
-              characterSpacing: Number(annotation.letterSpacing) || 0,
-              color,
-              font
-            };
-            if (hasDecoration) textOptions.lineHeight = lineHeight;
-            pdfPage.drawText(annotation.text, textOptions);
-            if (hasDecoration) {
-              const thickness = Math.max(0.5, annotation.size / 18);
-              annotationTextLines(annotation, font).forEach((line, index) => {
-                if (!line.trim()) return;
-                const lineWidth = Math.min(
-                  annotation.boxWidth,
-                  font.widthOfTextAtSize(line, annotation.size) +
-                    Math.max(0, line.length - 1) * (Number(annotation.letterSpacing) || 0)
-                );
-                const baseline = annotation.y - index * lineHeight;
-                if (annotation.underline) {
-                  pdfPage.drawLine({
-                    start: { x: annotation.x, y: baseline - annotation.size * 0.12 },
-                    end: { x: annotation.x + lineWidth, y: baseline - annotation.size * 0.12 },
-                    thickness,
-                    color
-                  });
-                }
-                if (annotation.strikethrough) {
-                  pdfPage.drawLine({
-                    start: { x: annotation.x, y: baseline + annotation.size * 0.3 },
-                    end: { x: annotation.x + lineWidth, y: baseline + annotation.size * 0.3 },
-                    thickness,
-                    color
-                  });
-                }
-              });
-            }
-            continue;
-          }
+      function pdfNumberText(value) {
+        return Number(value.toFixed(4)).toString();
+      }
 
-          const thickness = annotation.type === "highlight" ? annotation.size * 3 : annotation.size;
-          const opacity = annotation.type === "highlight" ? 0.32 : 1;
-          if (annotation.points.length === 1) {
-            const point = annotation.points[0];
-            pdfPage.drawCircle({ x: point.x, y: point.y, size: thickness / 2, color, opacity });
-            continue;
+      function annotationColorComponents(hex) {
+        const value = Number.parseInt(hex.slice(1), 16);
+        return [
+          ((value >> 16) & 255) / 255,
+          ((value >> 8) & 255) / 255,
+          (value & 255) / 255
+        ];
+      }
+
+      function registerAnnotationAppearance(context, width, height, content, resources) {
+        const appearance = context.flateStream(
+          new TextEncoder().encode(content),
+          context.obj({
+            Type: PDFLib.PDFName.of("XObject"),
+            Subtype: PDFLib.PDFName.of("Form"),
+            FormType: 1,
+            BBox: [0, 0, width, height],
+            Resources: resources
+          })
+        );
+        return context.register(appearance);
+      }
+
+      function addNativePdfAnnotation(pdfDocument, pdfPage, entries) {
+        const reference = pdfDocument.context.register(pdfDocument.context.obj(entries));
+        pdfPage.node.addAnnot(reference);
+      }
+
+      function addTextPdfAnnotation(pdfDocument, pdfPage, annotation, font, name) {
+        const context = pdfDocument.context;
+        const lines = annotationTextLines(annotation, font);
+        const lineHeight = annotation.size * 1.25;
+        const rectBottom = annotation.y - (lines.length - 1) * lineHeight - annotation.size * 0.3;
+        const rectTop = annotation.y + annotation.size * 0.9;
+        const width = Math.max(1, annotation.boxWidth);
+        const height = Math.max(1, rectTop - rectBottom);
+        const [red, green, blue] = annotationColorComponents(annotation.color);
+        const appearance = [
+          "q",
+          `${pdfNumberText(red)} ${pdfNumberText(green)} ${pdfNumberText(blue)} rg ` +
+            `${pdfNumberText(red)} ${pdfNumberText(green)} ${pdfNumberText(blue)} RG`
+        ];
+
+        lines.forEach((line, index) => {
+          const baseline = annotation.y - index * lineHeight - rectBottom;
+          appearance.push(
+            `BT /F0 ${pdfNumberText(annotation.size)} Tf ` +
+            `${pdfNumberText(Number(annotation.letterSpacing) || 0)} Tc ` +
+            `1 0 0 1 0 ${pdfNumberText(baseline)} Tm ${font.encodeText(line)} Tj ET`
+          );
+          if (!line.trim()) return;
+
+          const lineWidth = Math.min(
+            width,
+            font.widthOfTextAtSize(line, annotation.size) +
+              Math.max(0, line.length - 1) * (Number(annotation.letterSpacing) || 0)
+          );
+          const decorationThickness = Math.max(0.5, annotation.size / 18);
+          if (annotation.underline) {
+            const y = baseline - annotation.size * 0.12;
+            appearance.push(
+              `${pdfNumberText(decorationThickness)} w 0 ${pdfNumberText(y)} m ` +
+              `${pdfNumberText(lineWidth)} ${pdfNumberText(y)} l S`
+            );
           }
-          for (let index = 1; index < annotation.points.length; index++) {
-            pdfPage.drawLine({
-              start: annotation.points[index - 1],
-              end: annotation.points[index],
-              thickness,
-              color,
-              opacity,
-              lineCap: PDFLib.LineCapStyle.Round
-            });
+          if (annotation.strikethrough) {
+            const y = baseline + annotation.size * 0.3;
+            appearance.push(
+              `${pdfNumberText(decorationThickness)} w 0 ${pdfNumberText(y)} m ` +
+              `${pdfNumberText(lineWidth)} ${pdfNumberText(y)} l S`
+            );
+          }
+        });
+        appearance.push("Q");
+
+        const defaultAppearance =
+          `/F0 ${pdfNumberText(annotation.size)} Tf ` +
+          `${pdfNumberText(red)} ${pdfNumberText(green)} ${pdfNumberText(blue)} rg`;
+        const resources = context.obj({ Font: { F0: font.ref } });
+        const appearanceReference = registerAnnotationAppearance(
+          context,
+          width,
+          height,
+          appearance.join("\n"),
+          resources
+        );
+        addNativePdfAnnotation(pdfDocument, pdfPage, {
+          Type: PDFLib.PDFName.of("Annot"),
+          Subtype: PDFLib.PDFName.of("FreeText"),
+          Rect: [annotation.x, rectBottom, annotation.x + width, rectTop],
+          Contents: PDFLib.PDFHexString.fromText(annotation.text),
+          DA: PDFLib.PDFString.of(defaultAppearance),
+          DR: resources,
+          Q: 0,
+          F: 4,
+          C: [red, green, blue],
+          Border: [0, 0, 0],
+          BS: { W: 0, S: PDFLib.PDFName.of("S") },
+          AP: { N: appearanceReference },
+          NM: PDFLib.PDFHexString.fromText(name)
+        });
+      }
+
+      function annotationBounds(points, padding) {
+        const bounds = {
+          left: Infinity,
+          bottom: Infinity,
+          right: -Infinity,
+          top: -Infinity
+        };
+        points.forEach(point => {
+          bounds.left = Math.min(bounds.left, point.x - padding);
+          bounds.bottom = Math.min(bounds.bottom, point.y - padding);
+          bounds.right = Math.max(bounds.right, point.x + padding);
+          bounds.top = Math.max(bounds.top, point.y + padding);
+        });
+        return bounds;
+      }
+
+      function addInkPdfAnnotation(pdfDocument, pdfPage, annotation, name) {
+        const points = annotation.points;
+        if (!points || !points.length) return;
+        const context = pdfDocument.context;
+        const [red, green, blue] = annotationColorComponents(annotation.color);
+        const thickness = annotation.size;
+        const rect = annotationBounds(points, thickness / 2);
+        const width = Math.max(1, rect.right - rect.left);
+        const height = Math.max(1, rect.top - rect.bottom);
+        const pathPoints = points.length === 1
+          ? [{ x: points[0].x, y: points[0].y }, { x: points[0].x + 0.001, y: points[0].y }]
+          : points;
+        const appearance = [
+          "q",
+          `${pdfNumberText(red)} ${pdfNumberText(green)} ${pdfNumberText(blue)} RG`,
+          `${pdfNumberText(thickness)} w 1 J 1 j`,
+          `${pdfNumberText(pathPoints[0].x - rect.left)} ` +
+            `${pdfNumberText(pathPoints[0].y - rect.bottom)} m`
+        ];
+        pathPoints.slice(1).forEach(point => {
+          appearance.push(
+            `${pdfNumberText(point.x - rect.left)} ` +
+            `${pdfNumberText(point.y - rect.bottom)} l`
+          );
+        });
+        appearance.push("S", "Q");
+        const appearanceReference = registerAnnotationAppearance(
+          context,
+          width,
+          height,
+          appearance.join("\n"),
+          context.obj({})
+        );
+        addNativePdfAnnotation(pdfDocument, pdfPage, {
+          Type: PDFLib.PDFName.of("Annot"),
+          Subtype: PDFLib.PDFName.of("Ink"),
+          Rect: [rect.left, rect.bottom, rect.right, rect.top],
+          Contents: PDFLib.PDFHexString.fromText("Paperstack drawing"),
+          InkList: [points.flatMap(point => [point.x, point.y])],
+          C: [red, green, blue],
+          CA: 1,
+          F: 4,
+          BS: { W: thickness, S: PDFLib.PDFName.of("S") },
+          AP: { N: appearanceReference },
+          NM: PDFLib.PDFHexString.fromText(name)
+        });
+      }
+
+      function highlightQuad(start, end, halfWidth) {
+        const dx = end.x - start.x;
+        const dy = end.y - start.y;
+        const length = Math.hypot(dx, dy) || 1;
+        const normalX = -dy / length * halfWidth;
+        const normalY = dx / length * halfWidth;
+        return [
+          { x: start.x + normalX, y: start.y + normalY },
+          { x: end.x + normalX, y: end.y + normalY },
+          { x: start.x - normalX, y: start.y - normalY },
+          { x: end.x - normalX, y: end.y - normalY }
+        ];
+      }
+
+      function addHighlightPdfAnnotation(pdfDocument, pdfPage, annotation, name) {
+        const points = annotation.points;
+        if (!points || !points.length) return;
+        const halfWidth = annotation.size * 1.5;
+        const quads = [];
+        if (points.length === 1) {
+          quads.push(highlightQuad(
+            { x: points[0].x - halfWidth, y: points[0].y },
+            { x: points[0].x + halfWidth, y: points[0].y },
+            halfWidth
+          ));
+        } else {
+          for (let index = 1; index < points.length; index++) {
+            quads.push(highlightQuad(points[index - 1], points[index], halfWidth));
           }
         }
+
+        const flattenedQuads = quads.map(quad => quad.flatMap(point => [point.x, point.y]));
+        const rect = annotationBounds(quads.flat(), 0);
+        const width = Math.max(1, rect.right - rect.left);
+        const height = Math.max(1, rect.top - rect.bottom);
+        const [red, green, blue] = annotationColorComponents(annotation.color);
+        const appearance = [
+          "q",
+          `${pdfNumberText(red)} ${pdfNumberText(green)} ${pdfNumberText(blue)} rg`
+        ];
+        quads.forEach(quad => {
+          const local = quad.map(point => ({
+            x: point.x - rect.left,
+            y: point.y - rect.bottom
+          }));
+          appearance.push(
+            `${pdfNumberText(local[0].x)} ${pdfNumberText(local[0].y)} m`,
+            `${pdfNumberText(local[1].x)} ${pdfNumberText(local[1].y)} l`,
+            `${pdfNumberText(local[3].x)} ${pdfNumberText(local[3].y)} l`,
+            `${pdfNumberText(local[2].x)} ${pdfNumberText(local[2].y)} l`,
+            "h f"
+          );
+        });
+        appearance.push("Q");
+        const appearanceReference = registerAnnotationAppearance(
+          pdfDocument.context,
+          width,
+          height,
+          appearance.join("\n"),
+          pdfDocument.context.obj({})
+        );
+        addNativePdfAnnotation(pdfDocument, pdfPage, {
+          Type: PDFLib.PDFName.of("Annot"),
+          Subtype: PDFLib.PDFName.of("Highlight"),
+          Rect: [rect.left, rect.bottom, rect.right, rect.top],
+          Contents: PDFLib.PDFHexString.fromText("Paperstack highlight"),
+          QuadPoints: flattenedQuads.flat(),
+          C: [red, green, blue],
+          CA: 0.32,
+          F: 4,
+          AP: { N: appearanceReference },
+          NM: PDFLib.PDFHexString.fromText(name)
+        });
+      }
+
+      function addPdfAnnotations(pdfDocument, pdfPage, annotations, fonts) {
+        annotations.forEach(annotation => {
+          const name = "Paperstack-" + Date.now() + "-" + nextPdfAnnotationId++;
+          if (annotation.type === "text") {
+            addTextPdfAnnotation(
+              pdfDocument,
+              pdfPage,
+              annotation,
+              fonts[annotationFontName(annotation)],
+              name
+            );
+          } else if (annotation.type === "draw") {
+            addInkPdfAnnotation(pdfDocument, pdfPage, annotation, name);
+          } else if (annotation.type === "highlight") {
+            addHighlightPdfAnnotation(pdfDocument, pdfPage, annotation, name);
+          }
+        });
       }
 
       async function exportPdf(saveToSource) {
@@ -1719,7 +1906,7 @@
               unmarkedPdf.addPage(unmarkedPage);
             }
             const [copiedPage] = await mergedPdf.copyPages(source, [page.pageIndex]);
-            applyAnnotations(copiedPage, page.annotations || [], annotationFonts);
+            addPdfAnnotations(mergedPdf, copiedPage, page.annotations || [], annotationFonts);
             mergedPdf.addPage(copiedPage);
           }
           if (unmarkedPdf) {
