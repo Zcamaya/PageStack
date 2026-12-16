@@ -108,11 +108,11 @@
     .page-preview-content .page-edit-layer-stack > canvas { display: block; max-width: none; max-height: none; background: white; box-shadow: 0 5px 24px rgb(0 0 0 / 20%); }
     .page-preview-content .page-edit-layer-stack > .page-annotation-layer { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; background: transparent; box-shadow: none; touch-action: none; }
     .page-preview-content .page-edit-layer-stack > .page-text-layer { position: absolute; z-index: 2; inset: 0; pointer-events: none; }
-    .page-text-annotation { position: absolute; min-width: 90px; min-height: 34px; padding: 3px; border: 1px dashed transparent; color: var(--ink); line-height: 1.25; pointer-events: auto; }
+    .page-text-annotation { position: absolute; min-width: 90px; min-height: 34px; border: 1px dashed transparent; color: var(--ink); line-height: 1.25; pointer-events: auto; }
     .page-edit-surface[data-annotation-tool="draw"] .page-text-annotation,
     .page-edit-surface[data-annotation-tool="highlight"] .page-text-annotation { pointer-events: none; }
     .page-text-annotation.is-selected { border-color: var(--text-selection); background: transparent; }
-    .page-text-content { width: 100%; height: 100%; overflow: hidden; padding: 3px 5px; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .page-text-content { width: 100%; height: 100%; overflow: hidden; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; }
     .page-text-content:empty::before { content: attr(data-placeholder); color: #8792a2; }
     .page-text-resize-handle { position: absolute; z-index: 2; width: 12px; height: 12px; padding: 0; background: white; border: 2px solid var(--text-selection); border-radius: 50%; opacity: 0; touch-action: none; }
     .page-text-resize-width-handle { top: 50%; right: -6px; transform: translate(50%, -50%); cursor: ew-resize; }

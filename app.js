@@ -499,16 +499,15 @@
         const minimumHeight = Math.max(34, annotation.size * scale * 1.65);
         const content = element.querySelector(".page-text-content");
         const boxHeight = Math.max(minimumHeight, content ? content.scrollHeight + 8 : minimumHeight);
-        const minimumY = bounds.bottom + annotation.size * 0.25;
-        const maximumY = Math.max(minimumY, bounds.top - boxHeight / scale);
-        annotation.y = Math.max(minimumY, Math.min(maximumY, annotation.y));
+        const minimumY = bounds.bottom + boxHeight / scale;
+        annotation.y = Math.max(minimumY, Math.min(bounds.top, annotation.y));
         const [x, y] = activePreviewViewport.convertToViewportPoint(annotation.x, annotation.y);
-        element.style.left = (x / activePreviewOutputScale) + "px";
-        element.style.width = Math.max(90, annotation.boxWidth * scale) + "px";
+        element.style.left = (x / activePreviewOutputScale - 1) + "px";
+        element.style.width = (Math.max(90, annotation.boxWidth * scale) + 2) + "px";
         element.style.height = boxHeight + "px";
         element.style.fontSize = (annotation.size * scale) + "px";
         element.style.color = annotation.color;
-        element.style.top = (y / activePreviewOutputScale - element.offsetHeight) + "px";
+        element.style.top = (y / activePreviewOutputScale - 1) + "px";
         positionTextControls(element);
       }
 
@@ -1586,13 +1585,13 @@
       function registerAnnotationAppearance(context, width, height, content, resources) {
         const appearance = context.flateStream(
           new TextEncoder().encode(content),
-          context.obj({
+          {
             Type: PDFLib.PDFName.of("XObject"),
             Subtype: PDFLib.PDFName.of("Form"),
             FormType: 1,
             BBox: [0, 0, width, height],
             Resources: resources
-          })
+          }
         );
         return context.register(appearance);
       }
@@ -1606,8 +1605,9 @@
         const context = pdfDocument.context;
         const lines = annotationTextLines(annotation, font);
         const lineHeight = annotation.size * 1.25;
-        const rectBottom = annotation.y - (lines.length - 1) * lineHeight - annotation.size * 0.3;
-        const rectTop = annotation.y + annotation.size * 0.9;
+        const firstBaseline = annotation.y - annotation.size * 0.9;
+        const rectBottom = firstBaseline - (lines.length - 1) * lineHeight - annotation.size * 0.3;
+        const rectTop = annotation.y;
         const width = Math.max(1, annotation.boxWidth);
         const height = Math.max(1, rectTop - rectBottom);
         const [red, green, blue] = annotationColorComponents(annotation.color);
@@ -1618,7 +1618,7 @@
         ];
 
         lines.forEach((line, index) => {
-          const baseline = annotation.y - index * lineHeight - rectBottom;
+          const baseline = firstBaseline - index * lineHeight - rectBottom;
           appearance.push(
             `BT /F0 ${pdfNumberText(annotation.size)} Tf ` +
             `${pdfNumberText(Number(annotation.letterSpacing) || 0)} Tc ` +
