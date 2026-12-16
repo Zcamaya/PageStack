@@ -1473,6 +1473,73 @@
         });
       }
 
+      function paperstackHighlightMatchesNative(projectAnnotation, nativeAnnotation) {
+        if (projectAnnotation.type !== "highlight" ||
+            nativeAnnotation.subtype !== "Highlight" ||
+            !nativeAnnotation.contentsObj ||
+            nativeAnnotation.contentsObj.str !== "Paperstack highlight" ||
+            pdfAnnotationColor(nativeAnnotation.color, "").toLowerCase() !==
+              projectAnnotation.color.toLowerCase()) return false;
+
+        const points = projectAnnotation.points;
+        const halfWidth = projectAnnotation.size * 1.5;
+        const expectedBounds = [];
+        const addSegmentBounds = (start, end) => {
+          const dx = end.x - start.x;
+          const dy = end.y - start.y;
+          const length = Math.hypot(dx, dy) || 1;
+          const normalX = -dy / length * halfWidth;
+          const normalY = dx / length * halfWidth;
+          const corners = [
+            { x: start.x + normalX, y: start.y + normalY },
+            { x: end.x + normalX, y: end.y + normalY },
+            { x: start.x - normalX, y: start.y - normalY },
+            { x: end.x - normalX, y: end.y - normalY }
+          ];
+          expectedBounds.push({
+            left: Math.min(...corners.map(point => point.x)),
+            bottom: Math.min(...corners.map(point => point.y)),
+            right: Math.max(...corners.map(point => point.x)),
+            top: Math.max(...corners.map(point => point.y))
+          });
+        };
+        if (points.length === 1) {
+          addSegmentBounds(
+            { x: points[0].x - halfWidth, y: points[0].y },
+            { x: points[0].x + halfWidth, y: points[0].y }
+          );
+        } else {
+          for (let index = 1; index < points.length; index++) {
+            addSegmentBounds(points[index - 1], points[index]);
+          }
+        }
+
+        const actualBounds = (nativeAnnotation.quadPoints || []).flatMap(quad => {
+          if (!Array.isArray(quad) || quad.length < 4 ||
+              !quad.every(point => point &&
+                Number.isFinite(point.x) && Number.isFinite(point.y))) return [];
+          return [{
+            left: Math.min(...quad.map(point => point.x)),
+            bottom: Math.min(...quad.map(point => point.y)),
+            right: Math.max(...quad.map(point => point.x)),
+            top: Math.max(...quad.map(point => point.y))
+          }];
+        });
+        if (expectedBounds.length !== actualBounds.length) return false;
+        const used = new Set();
+        return expectedBounds.every(expected => {
+          const matchIndex = actualBounds.findIndex((actual, index) =>
+            !used.has(index) &&
+            ["left", "bottom", "right", "top"].every(edge =>
+              Math.abs(actual[edge] - expected[edge]) < 0.1
+            )
+          );
+          if (matchIndex === -1) return false;
+          used.add(matchIndex);
+          return true;
+        });
+      }
+
       function nativePdfAnnotationsToPaperstack(annotations) {
         const converted = [];
         (annotations || []).forEach(annotation => {
@@ -1510,15 +1577,17 @@
           } else if (annotation.subtype === "Ink") {
             const paths = annotation.inkLists || [];
             const strokeSize = Number(annotation.borderStyle && annotation.borderStyle.width) || 2;
+            const isHighlight = annotation.contentsObj &&
+              annotation.contentsObj.str === "Paperstack highlight";
             paths.forEach(path => {
               const points = (path || []).map(point => ({ x: point.x, y: point.y }))
                 .filter(point => Number.isFinite(point.x) && Number.isFinite(point.y));
               if (points.length) {
                 converted.push({
                   id: nextAnnotationId++,
-                  type: "draw",
+                  type: isHighlight ? "highlight" : "draw",
                   color,
-                  size: strokeSize,
+                  size: strokeSize / (isHighlight ? 3 : 1),
                   points
                 });
               }
@@ -1718,12 +1787,32 @@
                         nativeAnnotationsByPage[pageIndex],
                         baseAnnotationsByPage[pageIndex]
                       );
-                      const imported = nativePdfAnnotationsToPaperstack(nativeAnnotations);
+                      const preservedProjectIndexes = new Set();
+                      const annotationsToImport = nativeAnnotations.filter(nativeAnnotation => {
+                        const matchIndex = projectPage.annotations.findIndex(
+                          (projectAnnotation, index) =>
+                            !preservedProjectIndexes.has(index) &&
+                            paperstackHighlightMatchesNative(projectAnnotation, nativeAnnotation)
+                        );
+                        if (matchIndex === -1) return true;
+                        preservedProjectIndexes.add(matchIndex);
+                        return false;
+                      });
+                      const imported = nativePdfAnnotationsToPaperstack(annotationsToImport);
                       if (!imported.length && !project.nativeAnnotations) {
                         return restoreProjectAnnotations(projectPage.annotations);
                       }
                       if (imported.length) restoredNativeAnnotations = true;
-                      return mergeNativeAndProjectAnnotations(imported, projectPage.annotations);
+                      const preservedProjectAnnotations = projectPage.annotations.filter(
+                        (_, index) => preservedProjectIndexes.has(index)
+                      );
+                      const remainingProjectAnnotations = projectPage.annotations.filter(
+                        (_, index) => !preservedProjectIndexes.has(index)
+                      );
+                      return [
+                        ...restoreProjectAnnotations(preservedProjectAnnotations),
+                        ...mergeNativeAndProjectAnnotations(imported, remainingProjectAnnotations)
+                      ];
                     });
                   } catch (error) {
                     console.error("Could not compare PDF annotations with Paperstack data:", error);
@@ -2104,20 +2193,23 @@
         if (!points || !points.length) return;
         const context = pdfDocument.context;
         const [red, green, blue] = annotationColorComponents(annotation.color);
-        const thickness = annotation.size;
+        const isHighlight = annotation.type === "highlight";
+        const opacity = isHighlight ? 0.32 : 1;
+        const thickness = annotation.size * (isHighlight ? 3 : 1);
         const rect = annotationBounds(points, thickness / 2);
         const width = Math.max(1, rect.right - rect.left);
         const height = Math.max(1, rect.top - rect.bottom);
         const pathPoints = points.length === 1
           ? [{ x: points[0].x, y: points[0].y }, { x: points[0].x + 0.001, y: points[0].y }]
           : points;
-        const appearance = [
-          "q",
+        const appearance = ["q"];
+        if (isHighlight) appearance.push("/GS0 gs");
+        appearance.push(
           `${pdfNumberText(red)} ${pdfNumberText(green)} ${pdfNumberText(blue)} RG`,
           `${pdfNumberText(thickness)} w 1 J 1 j`,
           `${pdfNumberText(pathPoints[0].x - rect.left)} ` +
             `${pdfNumberText(pathPoints[0].y - rect.bottom)} m`
-        ];
+        );
         pathPoints.slice(1).forEach(point => {
           appearance.push(
             `${pdfNumberText(point.x - rect.left)} ` +
@@ -2125,98 +2217,36 @@
           );
         });
         appearance.push("S", "Q");
+        const resources = isHighlight
+          ? context.obj({
+            ExtGState: {
+              GS0: {
+                Type: PDFLib.PDFName.of("ExtGState"),
+                CA: opacity,
+                ca: opacity
+              }
+            }
+          })
+          : context.obj({});
         const appearanceReference = registerAnnotationAppearance(
           context,
           width,
           height,
           appearance.join("\n"),
-          context.obj({})
+          resources
         );
         addNativePdfAnnotation(pdfDocument, pdfPage, {
           Type: PDFLib.PDFName.of("Annot"),
           Subtype: PDFLib.PDFName.of("Ink"),
           Rect: [rect.left, rect.bottom, rect.right, rect.top],
-          Contents: PDFLib.PDFHexString.fromText("Paperstack drawing"),
+          Contents: PDFLib.PDFHexString.fromText(
+            isHighlight ? "Paperstack highlight" : "Paperstack drawing"
+          ),
           InkList: [points.flatMap(point => [point.x, point.y])],
           C: [red, green, blue],
-          CA: 1,
+          CA: opacity,
           F: 4,
           BS: { W: thickness, S: PDFLib.PDFName.of("S") },
-          AP: { N: appearanceReference },
-          NM: PDFLib.PDFHexString.fromText(name)
-        });
-      }
-
-      function highlightQuad(start, end, halfWidth) {
-        const dx = end.x - start.x;
-        const dy = end.y - start.y;
-        const length = Math.hypot(dx, dy) || 1;
-        const normalX = -dy / length * halfWidth;
-        const normalY = dx / length * halfWidth;
-        return [
-          { x: start.x + normalX, y: start.y + normalY },
-          { x: end.x + normalX, y: end.y + normalY },
-          { x: start.x - normalX, y: start.y - normalY },
-          { x: end.x - normalX, y: end.y - normalY }
-        ];
-      }
-
-      function addHighlightPdfAnnotation(pdfDocument, pdfPage, annotation, name) {
-        const points = annotation.points;
-        if (!points || !points.length) return;
-        const halfWidth = annotation.size * 1.5;
-        const quads = [];
-        if (points.length === 1) {
-          quads.push(highlightQuad(
-            { x: points[0].x - halfWidth, y: points[0].y },
-            { x: points[0].x + halfWidth, y: points[0].y },
-            halfWidth
-          ));
-        } else {
-          for (let index = 1; index < points.length; index++) {
-            quads.push(highlightQuad(points[index - 1], points[index], halfWidth));
-          }
-        }
-
-        const flattenedQuads = quads.map(quad => quad.flatMap(point => [point.x, point.y]));
-        const rect = annotationBounds(quads.flat(), 0);
-        const width = Math.max(1, rect.right - rect.left);
-        const height = Math.max(1, rect.top - rect.bottom);
-        const [red, green, blue] = annotationColorComponents(annotation.color);
-        const appearance = [
-          "q",
-          `${pdfNumberText(red)} ${pdfNumberText(green)} ${pdfNumberText(blue)} rg`
-        ];
-        quads.forEach(quad => {
-          const local = quad.map(point => ({
-            x: point.x - rect.left,
-            y: point.y - rect.bottom
-          }));
-          appearance.push(
-            `${pdfNumberText(local[0].x)} ${pdfNumberText(local[0].y)} m`,
-            `${pdfNumberText(local[1].x)} ${pdfNumberText(local[1].y)} l`,
-            `${pdfNumberText(local[3].x)} ${pdfNumberText(local[3].y)} l`,
-            `${pdfNumberText(local[2].x)} ${pdfNumberText(local[2].y)} l`,
-            "h f"
-          );
-        });
-        appearance.push("Q");
-        const appearanceReference = registerAnnotationAppearance(
-          pdfDocument.context,
-          width,
-          height,
-          appearance.join("\n"),
-          pdfDocument.context.obj({})
-        );
-        addNativePdfAnnotation(pdfDocument, pdfPage, {
-          Type: PDFLib.PDFName.of("Annot"),
-          Subtype: PDFLib.PDFName.of("Highlight"),
-          Rect: [rect.left, rect.bottom, rect.right, rect.top],
-          Contents: PDFLib.PDFHexString.fromText("Paperstack highlight"),
-          QuadPoints: flattenedQuads.flat(),
-          C: [red, green, blue],
-          CA: 0.32,
-          F: 4,
           AP: { N: appearanceReference },
           NM: PDFLib.PDFHexString.fromText(name)
         });
@@ -2233,10 +2263,8 @@
               fonts[annotationFontName(annotation)],
               name
             );
-          } else if (annotation.type === "draw") {
+          } else if (annotation.type === "draw" || annotation.type === "highlight") {
             addInkPdfAnnotation(pdfDocument, pdfPage, annotation, name);
-          } else if (annotation.type === "highlight") {
-            addHighlightPdfAnnotation(pdfDocument, pdfPage, annotation, name);
           }
         });
       }
