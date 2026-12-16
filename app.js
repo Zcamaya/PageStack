@@ -1355,7 +1355,7 @@
           const opacity = annotation.type === "highlight" ? 0.32 : 1;
           if (annotation.points.length === 1) {
             const point = annotation.points[0];
-            pdfPage.drawCircle({ x: point.x, y: point.y, size: thickness, color, opacity });
+            pdfPage.drawCircle({ x: point.x, y: point.y, size: thickness / 2, color, opacity });
             continue;
           }
           for (let index = 1; index < annotation.points.length; index++) {
@@ -1364,7 +1364,8 @@
               end: annotation.points[index],
               thickness,
               color,
-              opacity
+              opacity,
+              lineCap: PDFLib.LineCapStyle.Round
             });
           }
         }
