@@ -496,23 +496,28 @@
         const pageWidth = bounds.right - bounds.left;
         annotation.boxWidth = Math.min(pageWidth, Math.max(Math.min(90, pageWidth), annotation.boxWidth));
         annotation.x = Math.max(bounds.left, Math.min(bounds.right - annotation.boxWidth, annotation.x));
-        const minimumHeight = Math.max(34, annotation.size * scale * 1.65);
+        element.style.width = (Math.max(90, annotation.boxWidth * scale) + 2) + "px";
+        element.style.fontSize = (annotation.size * scale) + "px";
         const content = element.querySelector(".page-text-content");
+        const minimumHeight = content && content.textContent
+          ? annotation.size * scale * 1.3
+          : 20;
         let contentHeight = 0;
         if (content) {
           const previousHeight = content.style.height;
+          const previousPlaceholder = content.dataset.placeholder;
           content.style.height = "auto";
+          content.dataset.placeholder = "";
           contentHeight = content.scrollHeight;
           content.style.height = previousHeight;
+          content.dataset.placeholder = previousPlaceholder;
         }
-        const boxHeight = Math.max(minimumHeight, contentHeight + 8);
+        const boxHeight = Math.max(minimumHeight, contentHeight + 2);
         const minimumY = bounds.bottom + boxHeight / scale;
         annotation.y = Math.max(minimumY, Math.min(bounds.top, annotation.y));
         const [x, y] = activePreviewViewport.convertToViewportPoint(annotation.x, annotation.y);
         element.style.left = (x / activePreviewOutputScale - 1) + "px";
-        element.style.width = (Math.max(90, annotation.boxWidth * scale) + 2) + "px";
         element.style.height = boxHeight + "px";
-        element.style.fontSize = (annotation.size * scale) + "px";
         element.style.color = annotation.color;
         element.style.top = (y / activePreviewOutputScale - 1) + "px";
         positionTextControls(element);
@@ -1246,6 +1251,8 @@
           const project = JSON.parse(new TextDecoder().decode(projectFile.content));
           if (project.format !== "paperstack-editable-pdf" ||
               project.version !== 1 ||
+              (project.nativeAnnotations !== undefined &&
+                typeof project.nativeAnnotations !== "boolean") ||
               !Array.isArray(project.pages) ||
               project.pages.length !== expectedPageCount) {
             throw new Error("The project data does not match the PDF pages.");
@@ -1290,6 +1297,223 @@
         }));
       }
 
+      function pdfAnnotationColor(color, fallback) {
+        if (!color || !Number.isFinite(color[0]) ||
+            !Number.isFinite(color[1]) || !Number.isFinite(color[2])) return fallback;
+        return "#" + [color[0], color[1], color[2]].map(component =>
+          Math.max(0, Math.min(255, Math.round(component))).toString(16).padStart(2, "0")
+        ).join("");
+      }
+
+      function pdfAnnotationSignature(annotation) {
+        const supportedTypes = new Set(["FreeText", "Ink", "Highlight"]);
+        if (!annotation || !supportedTypes.has(annotation.subtype)) return null;
+        const round = value => Number.isFinite(value) ? Number(value.toFixed(3)) : null;
+        const pointsSignature = points => (points || []).map(point => [
+          round(point.x),
+          round(point.y)
+        ]);
+        const signature = {
+          subtype: annotation.subtype,
+          rect: (annotation.rect || []).map(round),
+          color: annotation.defaultAppearanceData
+            ? annotation.defaultAppearanceData.fontColor || annotation.color
+            : annotation.color
+        };
+        if (signature.color) {
+          signature.color = [0, 1, 2].map(index => round(signature.color[index]));
+        }
+        if (annotation.subtype === "FreeText") {
+          signature.contents = annotation.contentsObj && annotation.contentsObj.str;
+          signature.fontSize = round(
+            annotation.defaultAppearanceData && annotation.defaultAppearanceData.fontSize
+          );
+        } else if (annotation.subtype === "Ink") {
+          signature.inkLists = (annotation.inkLists || []).map(pointsSignature);
+          signature.width = round(annotation.borderStyle && annotation.borderStyle.width);
+        } else {
+          signature.quadPoints = (annotation.quadPoints || []).map(pointsSignature);
+        }
+        return JSON.stringify(signature);
+      }
+
+      function annotationsNotInBase(annotations, baseAnnotations) {
+        const baseCounts = new Map();
+        (baseAnnotations || []).forEach(annotation => {
+          const signature = pdfAnnotationSignature(annotation);
+          if (signature) baseCounts.set(signature, (baseCounts.get(signature) || 0) + 1);
+        });
+        return (annotations || []).filter(annotation => {
+          const signature = pdfAnnotationSignature(annotation);
+          if (!signature) return false;
+          const count = baseCounts.get(signature) || 0;
+          if (!count) return true;
+          baseCounts.set(signature, count - 1);
+          return false;
+        });
+      }
+
+      function nativePdfAnnotationsToPaperstack(annotations) {
+        const converted = [];
+        (annotations || []).forEach(annotation => {
+          const rect = annotation.rect;
+          if (!Array.isArray(rect) || rect.length < 4 ||
+              !rect.every(Number.isFinite)) return;
+          const color = pdfAnnotationColor(annotation.color, "#202124");
+          if (annotation.subtype === "FreeText") {
+            const appearance = annotation.defaultAppearanceData || {};
+            const contents = annotation.contentsObj && annotation.contentsObj.str;
+            if (typeof contents !== "string") return;
+            const fontName = String(appearance.fontName || "").toLowerCase();
+            const parsedSize = Number(appearance.fontSize);
+            const size = parsedSize > 0
+              ? parsedSize
+              : Math.max(6, (rect[3] - rect[1]) / 1.2);
+            converted.push({
+              id: nextAnnotationId++,
+              type: "text",
+              text: contents,
+              x: rect[0],
+              y: rect[3],
+              color: pdfAnnotationColor(appearance.fontColor, color),
+              size,
+              bold: fontName.includes("bold"),
+              italic: fontName.includes("italic") || fontName.includes("oblique"),
+              underline: false,
+              strikethrough: false,
+              fontFamily: fontName.includes("courier")
+                ? "Courier"
+                : fontName.includes("times") ? "TimesRoman" : "Helvetica",
+              letterSpacing: 0,
+              boxWidth: Math.max(1, rect[2] - rect[0])
+            });
+          } else if (annotation.subtype === "Ink") {
+            const paths = annotation.inkLists || [];
+            const strokeSize = Number(annotation.borderStyle && annotation.borderStyle.width) || 2;
+            paths.forEach(path => {
+              const points = (path || []).map(point => ({ x: point.x, y: point.y }))
+                .filter(point => Number.isFinite(point.x) && Number.isFinite(point.y));
+              if (points.length) {
+                converted.push({
+                  id: nextAnnotationId++,
+                  type: "draw",
+                  color,
+                  size: strokeSize,
+                  points
+                });
+              }
+            });
+          } else if (annotation.subtype === "Highlight") {
+            const clusters = [];
+            (annotation.quadPoints || []).forEach(quad => {
+              if (!Array.isArray(quad) || quad.length < 4) return;
+              const start = {
+                x: (quad[0].x + quad[2].x) / 2,
+                y: (quad[0].y + quad[2].y) / 2
+              };
+              const end = {
+                x: (quad[1].x + quad[3].x) / 2,
+                y: (quad[1].y + quad[3].y) / 2
+              };
+              const size = Math.hypot(quad[0].x - quad[2].x, quad[0].y - quad[2].y) / 3;
+              let cluster = clusters[clusters.length - 1];
+              if (!cluster || Math.hypot(
+                cluster.points[cluster.points.length - 1].x - start.x,
+                cluster.points[cluster.points.length - 1].y - start.y
+              ) > Math.max(0.5, size * 0.5)) {
+                cluster = { points: [start], sizes: [] };
+                clusters.push(cluster);
+              }
+              cluster.points.push(end);
+              cluster.sizes.push(size);
+            });
+            clusters.forEach(cluster => {
+              converted.push({
+                id: nextAnnotationId++,
+                type: "highlight",
+                color: pdfAnnotationColor(annotation.color, "#ffe45c"),
+                size: cluster.sizes.reduce((total, size) => total + size, 0) /
+                  cluster.sizes.length,
+                points: cluster.points
+              });
+            });
+          }
+        });
+        return converted;
+      }
+
+      function paperstackAnnotationsEquivalent(left, right) {
+        const close = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) < 0.1;
+        if (left.type !== right.type || left.color.toLowerCase() !== right.color.toLowerCase() ||
+            !close(left.size, right.size)) return false;
+        if (left.type === "text") {
+          return left.text === right.text &&
+            close(left.x, right.x) &&
+            close(left.y, right.y) &&
+            close(left.boxWidth, right.boxWidth);
+        }
+        return left.points.length === right.points.length &&
+          left.points.every((point, index) =>
+            close(point.x, right.points[index].x) && close(point.y, right.points[index].y)
+          );
+      }
+
+      function mergeNativeAndProjectAnnotations(nativeAnnotations, projectAnnotations) {
+        const usedProjectAnnotations = new Set();
+        return nativeAnnotations.map(nativeAnnotation => {
+          const matchIndex = projectAnnotations.findIndex((projectAnnotation, index) =>
+            !usedProjectAnnotations.has(index) &&
+            paperstackAnnotationsEquivalent(nativeAnnotation, projectAnnotation)
+          );
+          if (matchIndex === -1) return nativeAnnotation;
+          usedProjectAnnotations.add(matchIndex);
+          return restoreProjectAnnotations([projectAnnotations[matchIndex]])[0];
+        });
+      }
+
+      async function readPdfAnnotationPages(pdf) {
+        const pagesWithAnnotations = [];
+        for (let pageIndex = 0; pageIndex < pdf.numPages; pageIndex++) {
+          const pdfPage = await pdf.getPage(pageIndex + 1);
+          pagesWithAnnotations.push(await pdfPage.getAnnotations({ intent: "display" }));
+        }
+        return pagesWithAnnotations;
+      }
+
+      async function readPdfAnnotationPagesFromBytes(bytes) {
+        const loadingTask = pdfjsLib.getDocument({ data: bytes.slice() });
+        const pdf = await loadingTask.promise;
+        try {
+          return await readPdfAnnotationPages(pdf);
+        } finally {
+          await pdf.destroy();
+        }
+      }
+
+      async function stripNativePdfAnnotations(bytes) {
+        const pdf = await PDFLib.PDFDocument.load(bytes);
+        const supportedTypes = new Set(["FreeText", "Ink", "Highlight"]);
+        let changed = false;
+        pdf.getPages().forEach(page => {
+          const annotationKey = PDFLib.PDFName.of("Annots");
+          const annotationArray = page.node.Annots();
+          if (!annotationArray || typeof annotationArray.asArray !== "function") return;
+          const references = annotationArray.asArray();
+          const retained = references.filter(reference => {
+            const annotation = pdf.context.lookup(reference);
+            const subtype = annotation && annotation.get &&
+              annotation.get(PDFLib.PDFName.of("Subtype"));
+            const subtypeName = subtype ? subtype.toString().slice(1) : "";
+            return !supportedTypes.has(subtypeName);
+          });
+          if (retained.length === references.length) return;
+          changed = true;
+          if (retained.length) page.node.set(annotationKey, pdf.context.obj(retained));
+          else page.node.delete(annotationKey);
+        });
+        return changed ? await pdf.save() : bytes;
+      }
+
       async function addFiles(fileList, fileHandles) {
         if (isLoading) {
           setStatus("Please wait for the current PDF operation to finish.", "");
@@ -1314,6 +1538,7 @@
         updateToolbar();
         let added = 0;
         let restoredProjects = 0;
+        let restoredNativeAnnotations = false;
         const errors = [];
         const projectWarnings = [];
         for (const { file, handle } of files) {
@@ -1326,12 +1551,19 @@
             let documentId = inputDocumentId;
             let totalPages;
             let attachments = null;
+            let nativeAnnotationsByPage = null;
             if (window.pdfjsLib) {
               const documentLease = await acquireThumbnailPdf({ documentId: inputDocumentId, bytes });
               try {
                 totalPages = documentLease.pdf.numPages;
                 if (typeof documentLease.pdf.getAttachments === "function") {
                   attachments = await documentLease.pdf.getAttachments();
+                }
+                try {
+                  nativeAnnotationsByPage = await readPdfAnnotationPages(documentLease.pdf);
+                } catch (error) {
+                  console.error("Could not read PDF annotations:", file.name, error);
+                  projectWarnings.push(file.name + ": PDF annotations could not be imported.");
                 }
               } finally {
                 documentLease.release();
@@ -1345,6 +1577,7 @@
             if (embeddedProject.warning) projectWarnings.push(file.name + ": " + embeddedProject.warning);
             let pageBytes = bytes;
             let project = null;
+            let annotationsByPage = null;
             if (embeddedProject.project) {
               try {
                 const baseDocument = await PDFLib.PDFDocument.load(embeddedProject.baseBytes);
@@ -1355,9 +1588,46 @@
                 project = embeddedProject.project;
                 documentId = nextDocumentId++;
                 restoredProjects++;
+                if (nativeAnnotationsByPage && window.pdfjsLib) {
+                  try {
+                    const baseAnnotationsByPage = await readPdfAnnotationPagesFromBytes(
+                      embeddedProject.baseBytes
+                    );
+                    annotationsByPage = project.pages.map((projectPage, pageIndex) => {
+                      const nativeAnnotations = annotationsNotInBase(
+                        nativeAnnotationsByPage[pageIndex],
+                        baseAnnotationsByPage[pageIndex]
+                      );
+                      const imported = nativePdfAnnotationsToPaperstack(nativeAnnotations);
+                      if (!imported.length && !project.nativeAnnotations) {
+                        return restoreProjectAnnotations(projectPage.annotations);
+                      }
+                      if (imported.length) restoredNativeAnnotations = true;
+                      return mergeNativeAndProjectAnnotations(imported, projectPage.annotations);
+                    });
+                  } catch (error) {
+                    console.error("Could not compare PDF annotations with Paperstack data:", error);
+                    projectWarnings.push(file.name + ": External PDF annotations could not be merged.");
+                  }
+                }
               } catch (error) {
                 console.error("Could not restore the unmarked Paperstack pages:", error);
                 projectWarnings.push(file.name + ": Paperstack edit data could not be restored; its marks will remain part of the page.");
+              }
+            }
+            if (!annotationsByPage && !project && nativeAnnotationsByPage) {
+              const importedByPage = nativeAnnotationsByPage.map(
+                nativeAnnotations => nativePdfAnnotationsToPaperstack(nativeAnnotations)
+              );
+              if (importedByPage.some(annotations => annotations.length)) {
+                try {
+                  pageBytes = await stripNativePdfAnnotations(bytes);
+                  annotationsByPage = importedByPage;
+                  restoredNativeAnnotations = true;
+                } catch (error) {
+                  console.error("Could not prepare PDF pages for annotation editing:", file.name, error);
+                  projectWarnings.push(file.name + ": Existing PDF annotations remain visible but could not be made editable.");
+                }
               }
             }
             if (handle) sourceFileHandles.set(documentId, handle);
@@ -1369,7 +1639,11 @@
                 pageIndex,
                 bytes: pageBytes,
                 color,
-                annotations: project ? restoreProjectAnnotations(project.pages[pageIndex].annotations) : []
+                annotations: annotationsByPage
+                  ? annotationsByPage[pageIndex]
+                  : project
+                    ? restoreProjectAnnotations(project.pages[pageIndex].annotations)
+                    : []
               };
               pages.push(page);
               createPageCard(page, cardBatch);
@@ -1399,6 +1673,7 @@
           " from " + files.length + " " + (files.length === 1 ? "PDF." : "PDFs.");
         const details = [];
         if (restoredProjects) details.push("Editable Paperstack annotations were restored.");
+        if (restoredNativeAnnotations) details.push("PDF annotations are available for editing.");
         if (errors.length) details.push(errors.join(" "));
         if (projectWarnings.length) details.push(projectWarnings.join(" "));
         if (!errors.length && !projectWarnings.length) details.push("Thumbnails load as you scroll.");
@@ -1920,6 +2195,7 @@
             const project = {
               format: "paperstack-editable-pdf",
               version: 1,
+              nativeAnnotations: true,
               pages: pages.map(page => ({ annotations: page.annotations || [] }))
             };
             await mergedPdf.attach(await unmarkedPdf.save(), "paperstack-base.pdf", {

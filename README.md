@@ -17,6 +17,7 @@ The site also includes a short usage guide and FAQ below the editor, plus About,
 - Use the preview's left/right arrow buttons or keyboard arrow keys to navigate pages in the current page order.
 - Text, drawings, and highlights are included in the merged PDF. Use Undo/Redo to revert or restore annotations.
 - PDFs exported with annotations store text, drawings, and highlights as standard FreeText, Ink, and Highlight PDF annotations, plus embedded Paperstack edit data and unmarked page copies. This lets compatible viewers such as Microsoft Edge display and potentially edit the annotations, and lets Paperstack restore them on reopen. Viewer editing support varies; attachments increase file size.
+- When reopening a PDF, Paperstack also converts supported FreeText, Ink, and Highlight annotations saved by other PDF viewers into editable annotations.
 - Remove individual pages or clear the entire workspace.
 - Undo and redo additions, removals, clearing, and reordering with the toolbar or Ctrl/Cmd+Z, Ctrl/Cmd+Y, and Ctrl/Cmd+Shift+Z.
 - Merge the remaining pages and save the result. If one PDF opened through the browser file picker contributes pages, the editor can overwrite it after confirmation; multiple sources use Save As. Browsers without file-picker support download the PDF instead.

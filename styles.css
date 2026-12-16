@@ -108,7 +108,7 @@
     .page-preview-content .page-edit-layer-stack > canvas { display: block; max-width: none; max-height: none; background: white; box-shadow: 0 5px 24px rgb(0 0 0 / 20%); }
     .page-preview-content .page-edit-layer-stack > .page-annotation-layer { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; background: transparent; box-shadow: none; touch-action: none; }
     .page-preview-content .page-edit-layer-stack > .page-text-layer { position: absolute; z-index: 2; inset: 0; pointer-events: none; }
-    .page-text-annotation { position: absolute; min-width: 90px; min-height: 34px; border: 1px dashed transparent; color: var(--ink); line-height: 1.25; pointer-events: auto; }
+    .page-text-annotation { position: absolute; min-width: 90px; border: 1px dashed transparent; color: var(--ink); line-height: 1.25; pointer-events: auto; }
     .page-edit-surface[data-annotation-tool="draw"] .page-text-annotation,
     .page-edit-surface[data-annotation-tool="highlight"] .page-text-annotation { pointer-events: none; }
     .page-text-annotation.is-selected { border-color: var(--text-selection); background: transparent; }
@@ -159,7 +159,6 @@
     .page-preview-content .page-edit-surface[data-annotation-tool="erase"] .page-annotation-layer { cursor: cell; }
     .page-text-annotation.is-selected { border: 1px dashed var(--text-selection); outline: none; background: transparent; cursor: move; }
     .page-text-annotation.is-selected::before { position: absolute; top: 50%; left: -20px; width: 15px; height: 36px; transform: translateY(-50%); background-color: var(--text-selection); background-image: radial-gradient(circle, white 1px, transparent 1.5px); background-position: center; background-size: 5px 6px; border-radius: 3px; content: ""; cursor: move; }
-    .page-text-content { min-height: 34px; }
     .page-text-content { cursor: text; }
     .page-text-annotation:not(.is-selected) .page-text-content:empty::before { content: ""; }
     .page-text-controls { position: absolute; z-index: 3; top: auto; bottom: calc(100% + 8px); left: 0; display: none; white-space: nowrap; }
