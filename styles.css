@@ -137,7 +137,6 @@
       .toolbar-left, .toolbar-right { width: 100%; }
       .toolbar-right { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
       .toolbar-right .btn { min-width: 0; padding: 0 10px; }
-      .toolbar-right #merge-pdf { grid-column: 1 / -1; }
       .drop-zone { min-height: 320px; padding: 14px; }
       .empty { min-height: 290px; padding: 22px 14px; }
       .page-grid { grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: 17px 12px; }

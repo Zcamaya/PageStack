@@ -27,7 +27,7 @@
         <p>This policy describes the current Paperstack website and PDF editor. It may need updating if the site adds analytics, advertising, accounts, or other services.</p>
 
         <h2>PDF files and edits</h2>
-        <p>When you choose PDF files, the editor reads and processes them in your browser. Paperstack does not upload your PDFs to a Paperstack file-processing server. Your selected files, page order, and annotations are held in browser memory while you use the editor. Refreshing or closing the page clears the current editing session. The merged PDF is created in the browser and downloaded through your browser.</p>
+        <p>When you choose PDF files, the editor reads and processes them in your browser. Paperstack does not upload your PDFs to a Paperstack file-processing server. Your selected files, page order, annotations, and any file handles are held in browser memory while you use the editor; refreshing or closing the page clears the current editing session. If one file-picker-opened PDF contributes pages, you can confirm overwriting that original file. Merges with multiple source PDFs are saved as a new file. Browsers or file-loading methods without write access use Save As when available, or download the PDF.</p>
 
         <h2>Hosting and third-party libraries</h2>
         <p>This site is hosted by GitHub Pages. It loads PDF.js and pdf-lib JavaScript libraries from cdnjs (Cloudflare). Loading the site or these libraries sends ordinary web requests to those providers. They may process technical information such as your IP address, browser details, and requested resources under their own privacy policies. Paperstack does not control those providers’ logs or practices.</p>

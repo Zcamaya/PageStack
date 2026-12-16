@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f6f8">
-  <meta name="description" content="Combine PDFs, reorder or remove pages, add text and marks, and download your edited PDF in your browser with Paperstack.">
+  <meta name="description" content="Combine PDFs, reorder or remove pages, add text and marks, and save your edited PDF in your browser with Paperstack.">
   <title>Free Online PDF Editor — Paperstack</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -27,7 +27,7 @@
       <section class="intro">
         <p class="eyebrow">PDF workspace</p>
         <h1>Your PDFs, in the right order.</h1>
-        <p class="subtitle">Combine files, rearrange or remove pages, and add annotations—then download a clean copy.</p>
+        <p class="subtitle">Combine files, rearrange or remove pages, and add annotations—then save a clean copy.</p>
       </section>
 
       <section class="workspace" aria-label="PDF page editor">
@@ -49,9 +49,13 @@
               Add PDFs
             </button>
             <button class="btn btn-quiet" id="clear-pages" type="button" disabled>Clear all</button>
-            <button class="btn btn-primary" id="merge-pdf" type="button" disabled>
+            <button class="btn btn-primary" id="save-pdf" type="button" title="Save the edits to the single source PDF when supported." disabled>
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 3.5h9l3.5 3.5v9.5h-13v-13H4Zm2.5 0v5h7v-5M6.5 16.5v-5h7v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Save
+            </button>
+            <button class="btn" id="download-pdf" type="button" title="Download the edited pages as a PDF." disabled>
               <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3v9m0 0 3-3m-3 3L7 9m-3 5v2.5c0 .8.7 1.5 1.5 1.5h9c.8 0 1.5-.7 1.5-1.5V14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              Merge &amp; download
+              Download
             </button>
           </div>
         </div>
@@ -61,7 +65,7 @@
               <svg viewBox="0 0 32 32" fill="none"><path d="M10 4.5h9l6 6v16H10a2.5 2.5 0 0 1-2.5-2.5V7A2.5 2.5 0 0 1 10 4.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M19 5v6h6M12 17h10M12 21h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
             </div>
             <h2>Add PDFs to get started</h2>
-            <p>Choose one or more files, then drag pages into the order you want. Your originals stay unchanged.</p>
+            <p>Choose one or more files, then drag pages into the order you want. Originals stay unchanged unless you confirm overwriting a single source PDF.</p>
             <button class="btn btn-primary" id="choose-files" type="button">
               <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
               Choose PDF files
@@ -77,14 +81,14 @@
       <section class="help-content" aria-labelledby="help-title">
         <p class="eyebrow">How it works</p>
         <h2 id="help-title">A simple PDF editor for arranging and annotating pages</h2>
-        <p>Paperstack is a browser-based PDF editor for combining files, changing page order, removing pages, and adding text or marks. Add several PDFs, arrange the pages, then download a merged copy.</p>
+        <p>Paperstack is a browser-based PDF editor for combining files, changing page order, removing pages, and adding text or marks. Add several PDFs, arrange the pages, then save a merged copy.</p>
 
         <h3>How to edit a PDF with Paperstack</h3>
         <ol>
           <li>Select <strong>Add PDFs</strong> or drag PDF files into the workspace. Thumbnails load as you scroll.</li>
           <li>Drag page cards to reorder them. Use a page’s remove button to exclude it from the result.</li>
           <li>Double-click a page to open the preview. Use Text, Draw, Highlight, or Eraser to annotate it.</li>
-          <li>Select <strong>Merge &amp; download</strong> to save the edited pages as a new PDF.</li>
+          <li>Select <strong>Save</strong> to update a single source PDF where supported, or <strong>Download</strong> to export the edited pages.</li>
         </ol>
 
         <h3>Frequently asked questions</h3>
@@ -95,15 +99,15 @@
           </details>
           <details>
             <summary>How do I combine multiple PDFs?</summary>
-            <p>Add more than one PDF, arrange the page cards in the order you want, remove any unwanted pages, then select <strong>Merge &amp; download</strong>.</p>
+            <p>Add more than one PDF, arrange the page cards in the order you want, remove any unwanted pages, then select <strong>Download</strong> to export the merged PDF.</p>
           </details>
           <details>
             <summary>Can I annotate or delete pages?</summary>
-            <p>Yes. Remove pages from the workspace before merging. In the page preview, add editable text, draw, highlight, or erase marks. Annotations are included in the downloaded PDF; source-color page outlines are only shown in the editor.</p>
+            <p>Yes. Remove pages from the workspace before merging. In the page preview, add editable text, draw, highlight, or erase marks. Annotations are included in the saved PDF; source-color page outlines are only shown in the editor.</p>
           </details>
           <details>
-            <summary>How do I keep the edited PDF?</summary>
-            <p>Select <strong>Merge &amp; download</strong>. Paperstack creates a new PDF download; your original files are not changed.</p>
+            <summary>How do I save the edited PDF?</summary>
+            <p><strong>Save</strong> is available when pages from one PDF are included. If that PDF was opened with the browser file picker, it can be overwritten after confirmation. With multiple PDFs, Save is disabled; choose <strong>Download</strong> to export a merged copy. Files added by drag and drop or browsers without write access may use Save As or download instead.</p>
           </details>
           <details>
             <summary>Why can a large upload take time?</summary>

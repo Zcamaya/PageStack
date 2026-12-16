@@ -18,6 +18,6 @@ The site also includes a short usage guide and FAQ below the editor, plus About,
 - Text, drawings, and highlights are included in the merged PDF. Use Undo/Redo to revert or restore annotations.
 - Remove individual pages or clear the entire workspace.
 - Undo and redo additions, removals, clearing, and reordering with the toolbar or Ctrl/Cmd+Z, Ctrl/Cmd+Y, and Ctrl/Cmd+Shift+Z.
-- Merge the remaining pages and download the result as `merged.pdf`.
+- Merge the remaining pages and save the result. If one PDF opened through the browser file picker contributes pages, the editor can overwrite it after confirmation; multiple sources use Save As. Browsers without file-picker support download the PDF instead.
 
 PDF files are read and processed in your browser and are not uploaded to a Paperstack file-processing server. The site itself is hosted on GitHub Pages and loads PDF.js and pdf-lib from cdnjs; see [privacy.html](privacy.html) for details about those third-party requests. Refreshing the page clears the current workspace.

@@ -10,7 +10,8 @@
       const addFilesButton = document.getElementById("add-files");
       const chooseFilesButton = document.getElementById("choose-files");
       const clearButton = document.getElementById("clear-pages");
-      const mergeButton = document.getElementById("merge-pdf");
+      const saveButton = document.getElementById("save-pdf");
+      const downloadButton = document.getElementById("download-pdf");
       const dropZone = document.getElementById("drop-zone");
       const status = document.getElementById("status");
       const pagePreviewOverlay = document.getElementById("page-preview-overlay");
@@ -39,6 +40,7 @@
       const redoStack = [];
       const thumbnailQueue = [];
       const thumbnailDocuments = new Map();
+      const sourceFileHandles = new Map();
       const thumbnailJobs = new WeakMap();
       const historyLimit = 100;
       const thumbnailDocumentLimit = 3;
@@ -963,7 +965,12 @@
         pageCount.innerHTML = "<strong>" + count + "</strong> " + (count === 1 ? "page" : "pages");
         emptyState.hidden = count > 0;
         clearButton.disabled = count === 0 || isLoading;
-        mergeButton.disabled = count === 0 || isLoading;
+        const sourceCount = new Set(pages.map(page => page.documentId)).size;
+        saveButton.disabled = count === 0 || isLoading || sourceCount !== 1;
+        saveButton.title = sourceCount > 1
+          ? "Save is unavailable when pages from multiple PDFs are included. Use Download to export them."
+          : "Save the edits to the single source PDF when supported.";
+        downloadButton.disabled = count === 0 || isLoading;
         addFilesButton.disabled = isLoading;
         chooseFilesButton.disabled = isLoading;
         undoButton.disabled = undoStack.length === 0 || isLoading;
@@ -1216,14 +1223,16 @@
         if (activePreviewPageId !== null) updatePreviewNavigation();
       }
 
-      async function addFiles(fileList) {
+      async function addFiles(fileList, fileHandles) {
         if (isLoading) {
           setStatus("Please wait for the current PDF operation to finish.", "");
           return;
         }
-        const files = Array.from(fileList).filter(file =>
-          file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")
-        );
+        const files = Array.from(fileList)
+          .map((file, index) => ({ file, handle: fileHandles && fileHandles[index] }))
+          .filter(({ file }) =>
+            file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")
+          );
         if (!files.length) {
           setStatus("Choose a PDF file to add.", "error");
           return;
@@ -1238,7 +1247,7 @@
         updateToolbar();
         let added = 0;
         const errors = [];
-        for (const file of files) {
+        for (const { file, handle } of files) {
           let cardBatch = document.createDocumentFragment();
           let cardsInBatch = 0;
           try {
@@ -1258,6 +1267,7 @@
               totalPages = pdf.getPageCount();
             }
             if (totalPages === 0) throw new Error("This PDF has no pages.");
+            if (handle) sourceFileHandles.set(documentId, handle);
             for (let pageIndex = 0; pageIndex < totalPages; pageIndex++) {
               const page = { id: nextPageId++, documentId, fileName: file.name, pageIndex, bytes, color, annotations: [] };
               pages.push(page);
@@ -1289,8 +1299,37 @@
         fileInput.value = "";
       }
 
-      addFilesButton.addEventListener("click", () => fileInput.click());
-      chooseFilesButton.addEventListener("click", () => fileInput.click());
+      function getSingleSourceFileHandle() {
+        const documentIds = new Set(pages.map(page => page.documentId));
+        if (documentIds.size !== 1) return null;
+        return sourceFileHandles.get(documentIds.values().next().value) || null;
+      }
+
+      async function choosePdfFiles() {
+        if (isLoading) {
+          setStatus("Please wait for the current PDF operation to finish.", "");
+          return;
+        }
+        if (!window.isSecureContext || typeof window.showOpenFilePicker !== "function") {
+          fileInput.click();
+          return;
+        }
+        try {
+          const handles = await window.showOpenFilePicker({
+            multiple: true,
+            types: [{ description: "PDF documents", accept: { "application/pdf": [".pdf"] } }]
+          });
+          const files = await Promise.all(handles.map(handle => handle.getFile()));
+          await addFiles(files, handles);
+        } catch (error) {
+          if (error.name === "AbortError") return;
+          console.error("Could not open PDF files:", error);
+          setStatus("Could not open PDF files: " + (error.message || "unknown error"), "error");
+        }
+      }
+
+      addFilesButton.addEventListener("click", choosePdfFiles);
+      chooseFilesButton.addEventListener("click", choosePdfFiles);
       fileInput.addEventListener("change", () => addFiles(fileInput.files));
 
       undoButton.addEventListener("click", () => restoreHistory(undoStack, redoStack, "Undo"));
@@ -1509,12 +1548,52 @@
         }
       }
 
-      mergeButton.addEventListener("click", async () => {
-        if (!window.PDFLib || !pages.length) return;
+      async function exportPdf(saveToSource) {
+        const sourceCount = new Set(pages.map(page => page.documentId)).size;
+        if (!window.PDFLib || !pages.length || (saveToSource && sourceCount !== 1)) return;
         isLoading = true;
         updateToolbar();
-        setStatus("Combining pages…", "");
         try {
+          const sourceFileHandle = saveToSource ? getSingleSourceFileHandle() : null;
+          let fileHandle = null;
+          if (sourceFileHandle && !window.confirm("Overwrite the loaded PDF with these edits? The original file will be replaced.")) {
+            setStatus("Save cancelled.", "");
+            return;
+          }
+          if (sourceFileHandle && typeof sourceFileHandle.requestPermission === "function") {
+            setStatus("Requesting permission to overwrite the loaded PDF…", "");
+            try {
+              const permission = await sourceFileHandle.requestPermission({ mode: "readwrite" });
+              if (permission === "granted") fileHandle = sourceFileHandle;
+            } catch (error) {
+              if (error.name === "AbortError") {
+                setStatus("Save cancelled.", "");
+                return;
+              }
+              throw error;
+            }
+          }
+          if (saveToSource && !fileHandle && window.isSecureContext && typeof window.showSaveFilePicker === "function") {
+            setStatus(
+              sourceFileHandle
+                ? "Choose where to save a copy of the merged PDF…"
+                : "Choose where to save the merged PDF…",
+              ""
+            );
+            try {
+              fileHandle = await window.showSaveFilePicker({
+                suggestedName: "merged.pdf",
+                types: [{ description: "PDF document", accept: { "application/pdf": [".pdf"] } }]
+              });
+            } catch (error) {
+              if (error.name === "AbortError") {
+                setStatus("Save cancelled.", "");
+                return;
+              }
+              throw error;
+            }
+          }
+          setStatus("Combining pages…", "");
           const mergedPdf = await PDFLib.PDFDocument.create();
           const fontNames = new Set();
           for (const page of pages) {
@@ -1538,23 +1617,52 @@
             mergedPdf.addPage(copiedPage);
           }
           const output = await mergedPdf.save();
-          const url = URL.createObjectURL(new Blob([output], { type: "application/pdf" }));
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = "merged.pdf";
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-          setStatus("Your merged PDF is ready and has been downloaded.", "success");
+          if (saveToSource && fileHandle) {
+            const writable = await fileHandle.createWritable();
+            try {
+              await writable.write(output);
+              await writable.close();
+            } catch (error) {
+              try {
+                await writable.abort();
+              } catch (abortError) {
+                console.error("Could not abort the incomplete PDF save:", abortError);
+              }
+              throw error;
+            }
+            setStatus(
+              fileHandle === sourceFileHandle
+                ? "Changes saved to the loaded PDF. Reload it in your PDF viewer to see them."
+                : "Your merged PDF has been saved.",
+              "success"
+            );
+          } else {
+            const url = URL.createObjectURL(new Blob([output], { type: "application/pdf" }));
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "merged.pdf";
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            setStatus(
+              saveToSource
+                ? "Direct save isn't available here. Your merged PDF was downloaded instead."
+                : "Your merged PDF has been downloaded.",
+              "success"
+            );
+          }
         } catch (error) {
-          console.error("Could not merge PDF pages:", error);
-          setStatus("Could not create the merged PDF: " + (error.message || "unknown error"), "error");
+          console.error("Could not create or save the merged PDF:", error);
+          setStatus("Could not save the merged PDF: " + (error.message || "unknown error"), "error");
         } finally {
           isLoading = false;
           updateToolbar();
         }
-      });
+      }
+
+      saveButton.addEventListener("click", () => exportPdf(true));
+      downloadButton.addEventListener("click", () => exportPdf(false));
 
       ["dragenter", "dragover"].forEach(type => dropZone.addEventListener(type, event => {
         if (!event.dataTransfer.types.includes("Files")) return;
