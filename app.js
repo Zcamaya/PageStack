@@ -762,6 +762,7 @@
         const maxWidth = Math.max(1, annotation.boxWidth * viewport.scale);
         const [x, top] = viewport.convertToViewportPoint(annotation.x, annotation.y);
         const lineHeight = fontSize * 1.25;
+        const text = normalizeAnnotationText(annotation.text);
         context.save();
         context.fillStyle = annotation.color;
         context.font = [
@@ -772,7 +773,7 @@
         ].filter(Boolean).join(" ");
         context.textBaseline = "alphabetic";
         const lines = [];
-        for (const paragraph of annotation.text.split(/\r?\n/)) {
+        for (const paragraph of text.split("\n")) {
           let line = "";
           const tokens = paragraph.match(/\s+|[^\s]+/g) || [];
           for (const token of tokens) {
@@ -1071,7 +1072,7 @@
           content.setAttribute("aria-multiline", "true");
           content.dataset.placeholder = "Start typing here...";
           content.spellcheck = false;
-          content.textContent = annotation.text;
+          content.textContent = normalizeAnnotationText(annotation.text);
           content.style.fontFamily = annotationEditorFontFamily(annotation.fontFamily);
           content.style.fontWeight = annotation.bold ? "700" : "400";
           content.style.fontStyle = annotation.italic ? "italic" : "normal";
@@ -1087,10 +1088,29 @@
             const currentAnnotation = activePage &&
               activePage.annotations.find(item => item.id === annotation.id);
             if (currentAnnotation) {
-              currentAnnotation.text = content.innerText.replace(/\r\n/g, "\n");
+              currentAnnotation.text = normalizeAnnotationText(content.innerText);
               positionTextAnnotation(currentAnnotation, box);
               refreshPageThumbnail(activePage);
             }
+          });
+          content.addEventListener("paste", event => {
+            const clipboardText = event.clipboardData && event.clipboardData.getData("text/plain");
+            if (clipboardText === undefined || clipboardText === null) return;
+            event.preventDefault();
+            const selection = window.getSelection();
+            const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+            const textNode = document.createTextNode(normalizeAnnotationText(clipboardText));
+            if (range && content.contains(range.startContainer)) {
+              range.deleteContents();
+              range.insertNode(textNode);
+              range.setStartAfter(textNode);
+              range.collapse(true);
+              selection.removeAllRanges();
+              selection.addRange(range);
+            } else {
+              content.appendChild(textNode);
+            }
+            content.dispatchEvent(new Event("input", { bubbles: true }));
           });
 
           const widthHandle = document.createElement("button");
@@ -2302,13 +2322,17 @@
         return "Arial, Helvetica, sans-serif";
       }
 
+      function normalizeAnnotationText(text) {
+        return String(text).replace(/\r\n?/g, "\n").replace(/\t/g, "    ");
+      }
+
       function annotationTextLines(annotation, font) {
         const lines = [];
         const maxWidth = Math.max(1, annotation.boxWidth);
         const letterSpacing = Number(annotation.letterSpacing) || 0;
         const measure = text => font.widthOfTextAtSize(text, annotation.size) +
           Math.max(0, text.length - 1) * letterSpacing;
-        for (const paragraph of annotation.text.split(/\r?\n/)) {
+        for (const paragraph of normalizeAnnotationText(annotation.text).split("\n")) {
           let line = "";
           const tokens = paragraph.match(/\s+|[^\s]+/g) || [];
           for (const token of tokens) {
@@ -2432,7 +2456,7 @@
           Type: PDFLib.PDFName.of("Annot"),
           Subtype: PDFLib.PDFName.of("FreeText"),
           Rect: [annotation.x, rectBottom, annotation.x + width, rectTop],
-          Contents: PDFLib.PDFHexString.fromText(annotation.text),
+          Contents: PDFLib.PDFHexString.fromText(normalizeAnnotationText(annotation.text)),
           DA: PDFLib.PDFString.of(defaultAppearance),
           DR: resources,
           Q: 0,
