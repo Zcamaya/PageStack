@@ -37,7 +37,12 @@
       const pages = [];
       const undoStack = [];
       const redoStack = [];
+      const thumbnailQueue = [];
+      const thumbnailDocuments = new Map();
+      const thumbnailJobs = new WeakMap();
       const historyLimit = 100;
+      const thumbnailDocumentLimit = 3;
+      const maxConcurrentThumbnailRenders = 2;
       const annotationSizes = { text: 16, draw: 4, highlight: 5, erase: 18 };
       const annotationColors = { text: "#202124", draw: "#e34b65", highlight: "#ffe45c" };
       let nextPageId = 0;
@@ -65,6 +70,18 @@
       let activeTextTransform = null;
       let selectedTextAnnotationId = null;
       let nextAnnotationId = 0;
+      let activeThumbnailRenders = 0;
+
+      const thumbnailObserver = "IntersectionObserver" in window
+        ? new IntersectionObserver(entries => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            thumbnailObserver.unobserve(entry.target);
+            const job = thumbnailJobs.get(entry.target);
+            if (job) enqueueThumbnailRender(job);
+          }
+        }, { rootMargin: "500px 0px" })
+        : null;
 
       if (window.pdfjsLib) {
         pdfjsLib.GlobalWorkerOptions.workerSrc =
@@ -935,7 +952,9 @@
         const snapshot = source.pop();
         pages.splice(0, pages.length, ...snapshot);
         pageGrid.replaceChildren();
-        pages.forEach(createPageCard);
+        const cards = document.createDocumentFragment();
+        pages.forEach(page => createPageCard(page, cards));
+        pageGrid.appendChild(cards);
         if (activePreviewPageId !== null) {
           if (getActivePreviewPage()) {
             renderAnnotationLayer();
@@ -954,7 +973,7 @@
         return "hsl(" + hue.toFixed(1) + " 72% 55%)";
       }
 
-      function createPageCard(page) {
+      function createPageCard(page, container) {
         const card = document.createElement("article");
         card.className = "page-card";
         card.draggable = true;
@@ -1042,18 +1061,87 @@
           syncPageOrder();
         });
 
-        pageGrid.appendChild(card);
+        (container || pageGrid).appendChild(card);
         renderPreview(page, preview, loading);
       }
 
-      async function renderPreview(page, preview, loading) {
+      function renderPreview(page, preview, loading) {
         if (!window.pdfjsLib) {
           loading.textContent = "Preview unavailable";
           return;
         }
+        const job = { page, preview, loading };
+        thumbnailJobs.set(preview, job);
+        if (thumbnailObserver) thumbnailObserver.observe(preview);
+        else enqueueThumbnailRender(job);
+      }
+
+      function enqueueThumbnailRender(job) {
+        thumbnailQueue.push(job);
+        processThumbnailQueue();
+      }
+
+      function processThumbnailQueue() {
+        while (activeThumbnailRenders < maxConcurrentThumbnailRenders && thumbnailQueue.length) {
+          const job = thumbnailQueue.shift();
+          activeThumbnailRenders++;
+          renderPreviewNow(job.page, job.preview, job.loading).finally(() => {
+            activeThumbnailRenders--;
+            processThumbnailQueue();
+          });
+        }
+      }
+
+      async function acquireThumbnailPdf(page) {
+        let entry = thumbnailDocuments.get(page.documentId);
+        if (!entry) {
+          entry = {
+            active: 0,
+            lastUsed: Date.now(),
+            promise: pdfjsLib.getDocument({ data: page.bytes.slice() }).promise
+          };
+          thumbnailDocuments.set(page.documentId, entry);
+        }
+        entry.active++;
+        entry.lastUsed = Date.now();
         try {
-          const pdf = await pdfjsLib.getDocument({ data: page.bytes.slice() }).promise;
-          const pdfPage = await pdf.getPage(page.pageIndex + 1);
+          const pdf = await entry.promise;
+          return {
+            pdf,
+            release: () => {
+              entry.active--;
+              entry.lastUsed = Date.now();
+              evictThumbnailDocuments();
+            }
+          };
+        } catch (error) {
+          entry.active--;
+          if (thumbnailDocuments.get(page.documentId) === entry) {
+            thumbnailDocuments.delete(page.documentId);
+          }
+          throw error;
+        }
+      }
+
+      function evictThumbnailDocuments() {
+        while (thumbnailDocuments.size > thumbnailDocumentLimit) {
+          const oldest = Array.from(thumbnailDocuments.entries())
+            .filter(([, entry]) => entry.active === 0)
+            .sort((left, right) => left[1].lastUsed - right[1].lastUsed)[0];
+          if (!oldest) return;
+          thumbnailDocuments.delete(oldest[0]);
+          oldest[1].promise.then(pdf => pdf.destroy()).catch(error => {
+            console.error("Could not release a PDF thumbnail document:", error);
+          });
+        }
+      }
+
+      async function renderPreviewNow(page, preview, loading) {
+        if (!loading.isConnected) return;
+        let documentLease;
+        try {
+          documentLease = await acquireThumbnailPdf(page);
+          const pdfPage = await documentLease.pdf.getPage(page.pageIndex + 1);
           const baseViewport = pdfPage.getViewport({ scale: 1 });
           const scale = Math.min(1.25, 210 / baseViewport.width, 290 / baseViewport.height);
           const viewport = pdfPage.getViewport({ scale });
@@ -1061,12 +1149,16 @@
           canvas.width = Math.ceil(viewport.width);
           canvas.height = Math.ceil(viewport.height);
           await pdfPage.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
-          if (loading.isConnected) loading.remove();
+          if (!loading.isConnected) return;
+          loading.remove();
           preview.appendChild(canvas);
-          pdf.destroy();
         } catch (error) {
-          loading.textContent = "Preview unavailable";
-          console.error("Could not render PDF page preview:", error);
+          if (loading.isConnected) {
+            loading.textContent = "Preview unavailable";
+            console.error("Could not render PDF page preview:", error);
+          }
+        } finally {
+          if (documentLease) documentLease.release();
         }
       }
 
@@ -1104,28 +1196,53 @@
         let added = 0;
         const errors = [];
         for (const file of files) {
+          let cardBatch = document.createDocumentFragment();
+          let cardsInBatch = 0;
           try {
             const bytes = new Uint8Array(await file.arrayBuffer());
-            const pdf = await PDFLib.PDFDocument.load(bytes);
-            if (pdf.getPageCount() === 0) throw new Error("This PDF has no pages.");
             const color = randomColor();
             const documentId = nextDocumentId++;
-            for (let pageIndex = 0; pageIndex < pdf.getPageCount(); pageIndex++) {
+            let totalPages;
+            if (window.pdfjsLib) {
+              const documentLease = await acquireThumbnailPdf({ documentId, bytes });
+              try {
+                totalPages = documentLease.pdf.numPages;
+              } finally {
+                documentLease.release();
+              }
+            } else {
+              const pdf = await PDFLib.PDFDocument.load(bytes);
+              totalPages = pdf.getPageCount();
+            }
+            if (totalPages === 0) throw new Error("This PDF has no pages.");
+            for (let pageIndex = 0; pageIndex < totalPages; pageIndex++) {
               const page = { id: nextPageId++, documentId, fileName: file.name, pageIndex, bytes, color, annotations: [] };
               pages.push(page);
-              createPageCard(page);
+              createPageCard(page, cardBatch);
               added++;
+              cardsInBatch++;
+              if (cardsInBatch >= 80) {
+                pageGrid.appendChild(cardBatch);
+                cardBatch = document.createDocumentFragment();
+                cardsInBatch = 0;
+                updateToolbar();
+                setStatus("Added " + added + " pages. Loading more pages…", "");
+                await new Promise(resolve => requestAnimationFrame(resolve));
+              }
             }
           } catch (error) {
             errors.push(file.name + ": " + (error.message || "could not be read"));
             console.error("Could not load PDF:", file.name, error);
+          } finally {
+            if (cardBatch.childNodes.length) pageGrid.appendChild(cardBatch);
+            updateToolbar();
           }
         }
         if (added > 0) recordUndo(previousPages);
         isLoading = false;
         updateToolbar();
         if (errors.length) setStatus((added ? "Added " + added + " pages. " : "") + errors.join(" "), "error");
-        else setStatus("Added " + added + " " + (added === 1 ? "page" : "pages") + " from " + files.length + " " + (files.length === 1 ? "PDF." : "PDFs."), "success");
+        else setStatus("Added " + added + " " + (added === 1 ? "page" : "pages") + " from " + files.length + " " + (files.length === 1 ? "PDF." : "PDFs.") + " Thumbnails load as you scroll.", "success");
         fileInput.value = "";
       }
 

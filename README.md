@@ -5,6 +5,7 @@ A lightweight PDF page editor that runs in your browser. Open `index.html` in a 
 ## Features
 
 - Add multiple PDF files at once, or drag and drop them into the editor.
+- Page thumbnails render only as they approach the screen, with a small render queue and shared PDF loading to keep large uploads responsive.
 - See page previews and identify each PDF by its randomly assigned colored outline. Outlines are only shown in the editor and are not added to the merged PDF.
 - Drag page cards to change the final page order.
 - Double-click a page to open a centered, full-page preview. Press Esc or click outside the preview to close it.
